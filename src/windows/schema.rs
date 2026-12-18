@@ -25,7 +25,7 @@ pub fn control_states(
     focus: Option<usize>,
     listening: Option<usize>,
     hover: Option<usize>,
-) -> [[f32; 3]; 15] {
+) -> [[f32; 3]; 17] {
     std::array::from_fn(|index| {
         let enabled = index != RESET || bindings != &Bindings::default();
         [
@@ -40,25 +40,26 @@ pub const APPLY: u32 = WM_APP + 2;
 pub const WIDTH: f32 = 344.;
 pub const HEIGHT: f32 = 294.;
 const CLASS: PCWSTR = w!("JShot.Native.InputSchema");
-const RESET: usize = 13;
-const CLOSE: usize = 14;
+const RESET: usize = 15;
+const CLOSE: usize = 16;
 thread_local! { static WINDOW: RefCell<Option<Schema>> = const { RefCell::new(None) }; }
 
 // All rows share the same column calculation, including hit targets.
 pub fn icon_rect(index: usize) -> Rect {
-    // First row: the six drawing tools. Second row: pin, copy, save, undo, redo, clear.
+    // First row: the six drawing tools and pin. Second row: long screenshot, text recognition,
+    // copy, save, undo, redo, clear. Both rows use seven columns.
     let column = if index == 0 {
         0
-    } else if index <= 6 {
+    } else if index <= 7 {
         index - 1
     } else {
-        index - 7
+        index - 8
     };
-    let pitch = 312. / 6.;
+    let pitch = 312. / 7.;
     let x = 16. + pitch * column as f32 + (pitch - 34.) / 2.;
     let y = if index == 0 {
         49.
-    } else if index <= 6 {
+    } else if index <= 7 {
         108.
     } else {
         206.
@@ -81,7 +82,7 @@ pub fn key_rect(index: usize, text_width: f32) -> Rect {
         };
     }
     let icon = icon_rect(index);
-    let width = (text_width + 14.).clamp(27., 49.);
+    let width = (text_width + 14.).clamp(27., 44.);
     let center = (icon.left + icon.right) / 2.;
     Rect {
         left: center - width / 2.,
@@ -124,13 +125,13 @@ pub struct Schema {
     hwnd: HWND,
     owner: HWND,
     pub bindings: Bindings,
-    pub key_rects: [Rect; 13],
+    pub key_rects: [Rect; 15],
     pub theme: Theme,
     pub focus: Option<usize>,
     pub listening: Option<usize>,
     pub hover: Option<usize>,
     opacity: Tween<1>,
-    colors: [Tween<3>; 15],
+    colors: [Tween<3>; 17],
     visible: bool,
     closing: bool,
     animations: bool,
@@ -157,7 +158,7 @@ impl Schema {
         if reset_rect().contains(point) {
             return Some(RESET);
         }
-        (0..13).find(|&index| self.key_rects[index].contains(point))
+        (0..15).find(|&index| self.key_rects[index].contains(point))
     }
     fn drag_hit(&self, point: Point) -> u32 {
         if self.hit(point).is_some() {
@@ -169,7 +170,7 @@ impl Schema {
     unsafe fn repaint(&self) {
         let _ = InvalidateRect(self.hwnd, None, false);
     }
-    pub fn colors(&self) -> [[f32; 3]; 15] {
+    pub fn colors(&self) -> [[f32; 3]; 17] {
         let now = Instant::now();
         self.colors.map(|color| color.sample(now))
     }
@@ -373,9 +374,9 @@ impl Schema {
                 let mut index = self.focus.unwrap_or(if backwards { 0 } else { CLOSE });
                 loop {
                     index = if backwards {
-                        (index + 14) % 15
+                        (index + 16) % 17
                     } else {
-                        (index + 1) % 15
+                        (index + 1) % 17
                     };
                     if index != RESET || self.bindings != Bindings::default() {
                         break;
@@ -1004,17 +1005,17 @@ mod tests {
 
     #[test]
     fn columns_align_and_keys_have_nonoverlapping_hit_targets() {
-        for index in 7..13 {
-            assert_eq!(icon_rect(index).left, icon_rect(index - 6).left);
+        for index in 8..15 {
+            assert_eq!(icon_rect(index).left, icon_rect(index - 7).left);
         }
-        for index in 1..13 {
+        for index in 1..15 {
             let icon = icon_rect(index);
             let key = key_rect(index, 13.);
             assert_eq!(icon.left + icon.right, key.left + key.right);
             assert!(key.bottom < HEIGHT);
         }
         assert_eq!(key_rect(0, 63.).right, 320.);
-        assert_eq!(HEIGHT - key_rect(7, 13.).bottom, 21.);
+        assert_eq!(HEIGHT - key_rect(8, 13.).bottom, 21.);
         assert!(reset_rect().right < close_rect().left);
     }
 }

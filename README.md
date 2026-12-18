@@ -1,121 +1,167 @@
-# <img src="assets/jshot.svg" width="40" height="40" align="top" alt=""> JShot 极限截图
+# <img src="assets/jshot.svg" width="40" height="40" align="top" alt=""> 极限截图 JShot
 
-### Talk is cheap, show them the pic.
+**简体中文** | [English](README.en.md)
 
-JShot is a blazing fast screenshot widget based on Rust, human- and agent-friendly, no hassle, no clutters. Screenshot, scribble, and paste into your agent, all done within 0.5s.
+### 废话少说，直接上图。
 
-Explaining a misplaced button can take longer than fixing it. Press **Ctrl+Alt+A**, select the area, draw what you mean, and **double-click** or press **Ctrl** to copy, or press **S** to save to your Downloads folder. Paste the image into any chat, document, or issue that accepts images.
+极限截图（JShot）是基于 Rust 的极速截图小工具，对人和智能体都友好，没有多余步骤，没有杂乱界面。截图、涂画、粘贴给你的智能体，0.5 秒内完成。
 
-## Get started
+解释一个错位的按钮，往往比修好它还久。按 **Ctrl+Alt+A**，框选区域，画出你的意思，**双击**或按 **Ctrl** 复制，或按 **S** 保存到下载文件夹。然后把图片粘贴到任何支持图片的聊天、文档或 issue 里。
 
-The native MVP supports **Windows 11 x64**. Download the [latest release](https://github.com/NanJishen/jshot/releases), extract the ZIP, and run `JShot/jshot.exe`. It is a portable app using Windows graphics and image facilities; no additional application runtime is required. The executable is currently unsigned. macOS and Linux are planned.
+## 快速开始
 
-### Build from source
+原生版本支持 **Windows 11 x64**。下载[最新发布版](https://github.com/NanJishen/jshot/releases)，解压 ZIP，运行 `JShot/jshot.exe`。这是一个便携程序，使用 Windows 自带的图形和图像功能，不需要额外的运行库。可执行文件目前没有签名。macOS 和 Linux 在计划中。
 
-Install [Rust](https://rustup.rs/) with the MSVC toolchain and the Visual Studio Build Tools **Desktop development with C++** workload, including a Windows SDK. From the repository:
+### 从源码构建
+
+安装带 MSVC 工具链的 [Rust](https://rustup.rs/)，以及 Visual Studio Build Tools 的 **使用 C++ 的桌面开发** 工作负载（含 Windows SDK）。在仓库目录执行：
 
 ```powershell
 cargo build --locked --release
 .\target\release\jshot.exe --capture
 ```
 
-JShot stays in the notification area after you copy or cancel. Use **Ctrl+Alt+A** to capture again. Click its tray icon to open **Input schema**, or right-click it for **Input schema**, **Dark theme**, **Start at login**, **Save to local**, and **Quit**. If Windows hides the icon, look under the notification area's overflow arrow.
+复制或取消后，极限截图会继续留在通知区域。再次按 **Ctrl+Alt+A** 即可重新截图。单击托盘图标会打开 **快捷键设置**；右键托盘图标可看到 **深色主题**、**开机自启**、**保存本地**、**快捷键设置** 和 **退出**。如果 Windows 隐藏了图标，请到通知区域的溢出箭头里找。
 
-Launching the executable again opens the resident app. The default capture shortcut is **Ctrl+Alt+A**. You can change it through **Input schema** in the tray menu; JShot reports shortcuts that Windows cannot register.
+再次启动可执行文件会唤起已在运行的程序。默认的截图快捷键是 **Ctrl+Alt+A**，可以在托盘菜单的 **快捷键设置** 中修改；Windows 无法注册的快捷键会被提示。
 
-### Input schema
+### 快捷键设置
 
-Click the notification-area icon to view or change shortcuts in **Input schema** (the tray menu and the overlay are in Chinese). You can also right-click the icon and choose it. Click a keycap and press its replacement. The reset button next to the close button restores the defaults; if the default capture shortcut is taken by another app, the other keys are still reset and you are told. You can also use Tab to focus a keycap and Enter or Space to start editing; Tab or clicking empty space cancels the edit. The window closes only when you click its **X** button (or press Alt+F4): switching to another window, pressing Escape, or starting a capture does not dismiss it. If it was open when a capture began, it is hidden for the screenshot and reopens afterwards. The floating window stays out of the taskbar and Alt+Tab. Drag anywhere outside the keycaps, Reset, and Close controls to move it.
+单击通知区域图标即可查看或修改快捷键，也可以右键图标选择 **快捷键设置**。点击一个键帽，再按下新的按键即可替换。窗口右上角关闭按钮旁的重置按钮会恢复默认值；如果默认的截图快捷键被其他软件占用，其余快捷键仍会被重置，并给出提示。也可以用 Tab 聚焦键帽，按 Enter 或空格开始修改；按 Tab 或点击空白处取消修改。窗口只有点击右上角的 **X** 按钮（或按 Alt+F4）才会关闭：切换到别的窗口、按 Esc、开始截图都不会让它消失。如果开始截图时它是打开的，截图时会先隐藏，截图结束后自动重新打开。这个浮动窗口不出现在任务栏和 Alt+Tab 中。在键帽、重置和关闭按钮之外的任意位置拖动，可以移动窗口。
 
-Capture accepts a key combined with Ctrl, Alt, or Win. The capture overlay uses single keys. Space drawing, Shift canvas lock, Enter completion, and mouse gestures remain fixed; Esc (always cancels), Space, Shift, Enter, and Tab cannot be reassigned. The window shows each action's primary shortcut. The restore icon beside Close resets all shortcuts, including Capture, without changing theme or startup preferences. It is disabled when the defaults are active.
+截图快捷键必须是一个按键加上 Ctrl、Alt 或 Win。截图界面内使用单个按键。按住空格绘制、Shift 锁定画布、Enter 完成和鼠标手势是固定的；Esc（始终是取消）、空格、Shift、Enter 和 Tab 不能被重新分配。窗口里显示每个动作的主要快捷键。关闭按钮旁的恢复图标会重置全部快捷键（包括截图快捷键），但不影响主题和开机自启设置；当前已是默认值时它是灰色的。
 
-Shortcuts save immediately to `%LOCALAPPDATA%\JShot\settings.toml`. Conflicts, unsupported keys, and failed saves silently leave the previous shortcuts active. If a saved global shortcut is unavailable at startup, JShot tries Ctrl+Alt+A, then Ctrl+Alt+S, and reports the fallback. If neither can be registered, it reports the conflict and exits. The controls below show defaults.
+快捷键修改后立即保存到 `%LOCALAPPDATA%\JShot\settings.toml`。冲突、不支持的按键、保存失败时，会保持原有快捷键不变。如果启动时已保存的全局快捷键不可用，极限截图会依次尝试 Ctrl+Alt+A、Ctrl+Alt+S，并提示改用了哪一个；两者都无法注册则提示冲突并退出。下文的操作表格展示的是默认键位。
 
-### Appearance and settings
+### 外观与设置
 
-Right-click the notification-area icon and toggle **Dark theme** (the tray menu is in Chinese: 深色主题 / 开机自启 / 保存本地 / 快捷键设置 / 退出). A check mark means Dark; unchecked means Light. Dark is the default; changes apply immediately, including during a capture. The theme changes the toolbar and guidance panels. Screenshots and copied annotations keep their original colors.
+右键通知区域图标，切换 **深色主题**。带勾表示深色，不带勾表示浅色。默认是深色，修改后立即生效（包括截图过程中）。主题只影响工具栏和提示面板，截图和复制出去的标注保持原有颜色。
 
-JShot saves theme, shortcut, and **Save to local** preferences in `%LOCALAPPDATA%\JShot\settings.toml` when you change them. If saving fails, the theme still applies for the current session and JShot reports the problem. Missing or invalid settings use Dark at startup.
+主题、快捷键和 **保存本地** 的偏好会在你修改时保存到 `%LOCALAPPDATA%\JShot\settings.toml`。如果保存失败，主题仍在本次运行中生效，并提示问题。设置缺失或无效时，启动默认使用深色。
 
-To reset preferences, quit JShot and delete `%LOCALAPPDATA%\JShot`. This folder remains if you remove the portable executable; you can delete it yourself. Theme preferences do not use the registry.
+要重置偏好，请先退出极限截图，再删除 `%LOCALAPPDATA%\JShot`。即使你删除了便携版可执行文件，这个文件夹也会保留，可以自行删除。主题偏好不使用注册表。
 
-### Start at login
+### 开机自启
 
-Automatic startup is **off by default**. Right-click the notification-area icon and select **Start at login** to enable it. A check mark means the startup entry exists. Select it again to remove the entry. The menu reads the registration each time it opens, including after restarting JShot.
+开机自启 **默认关闭**。右键通知区域图标，选择 **开机自启** 即可开启，带勾表示启动项已存在；再次选择会移除启动项。菜单每次打开都会重新读取注册状态，重启极限截图后也是如此。
 
-If the entry exists but Windows marks it disabled, the menu shows **Start at login (Disabled in Windows)** and keeps the check mark. You can still select it to remove the registration. To allow automatic launch without removing registration, re-enable JShot in **Task Manager → Startup apps**. JShot does not override that Windows choice. The annotation is never shown without registration; if Windows' disabled state cannot be detected, the usual label remains.
+如果启动项存在，但被 Windows 标记为禁用，菜单会显示 **开机自启（已在 Windows 中禁用）** 并保持勾选，你仍可选择它来移除注册。要在不删除注册的情况下允许自动启动，请在 **任务管理器 → 启动应用** 中重新启用。极限截图不会覆盖 Windows 的这个选择。没有注册时不会显示这个提示；如果无法检测 Windows 的禁用状态，则显示常规文字。
 
-This creates only a per-user `JShot` value under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`; no administrator rights are required. Login starts JShot quietly in the notification area. If Windows blocks reading or changing the entry, JShot reports the error; an unreadable state is shown as unavailable rather than unchecked.
+这只会在 `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` 下创建一个当前用户的 `JShot` 值，不需要管理员权限。登录时极限截图会静默启动到通知区域。如果 Windows 阻止读取或修改启动项，会提示错误；无法读取状态时显示为"不可用"，而不是未勾选。
 
-The entry points to the executable's current location. Turn **Start at login** off before moving or deleting a portable copy. After moving it, run the new copy and enable the option again. Resetting theme preferences does not remove startup registration. Windows startup controls or organizational policy can still prevent the registered app from launching.
+启动项指向可执行文件当前所在的位置。移动或删除便携版副本前，请先关闭 **开机自启**；移动后运行新位置的副本，再重新开启。重置主题偏好不会移除开机自启。Windows 的启动控制或组织策略仍可能阻止已注册的程序启动。
 
-### Save to local
+### 保存本地
 
-Right-click the notification-area icon and check **Save to local**, directly below **Start at login**. It is off by default and remembers your choice. While checked, each image you finish copying is also saved as a PNG in your Windows **Pictures\Screenshots** folder, for example `Screenshot 2026-11-15 215736.png`. JShot follows the Windows Pictures folder location, including redirection, and creates Screenshots if needed. If a filename already exists, it adds ` (2)`, ` (3)`, and so on instead of overwriting it.
+右键通知区域图标，勾选 **开机自启** 正下方的 **保存本地**。它默认关闭，并会记住你的选择。勾选后，每次你用复制完成的截图，还会同时保存一份 PNG 到 Windows 的 **图片\Screenshots** 文件夹，例如 `Screenshot 2026-11-15 215736.png`。极限截图会跟随 Windows 图片文件夹的位置（包括被重定向的情况），必要时自动创建 Screenshots 文件夹。如果文件名已存在，会依次加上 ` (2)`、` (3)` 等，不会覆盖。
 
-The file contains the same selected area, annotations, and screenshot as the clipboard image, without the toolbar or selection handles. Canceled captures and unsuccessful copy attempts create no image file. Encoding and saving run in the background after completion; normal Quit waits for pending saves. If saving fails, JShot reports the problem; the image was still copied to the clipboard. Unchecking the option stops saving future captures; files already saved remain.
+文件内容与剪贴板里的图片一致：同样的选区、标注和截图，不含工具栏和选区手柄。取消的截图和复制失败的尝试不会生成文件。编码和保存在完成后于后台进行；正常退出时会等待尚未完成的保存。如果保存失败会有提示，图片仍然已经复制到剪贴板。取消勾选后，之后的截图不再保存；已保存的文件会保留。
 
-## Capture and sketch
+### 文字识别
 
-The screen freezes when you invoke JShot.
+选好区域后，按 **O** 或点击工具栏的 **文字识别** 按钮（在长截图右边）。选区里的文字会被识别，并 **原位叠加在原图上**（实况文字）：每一行文字上浮现一层淡淡的蓝紫色底，可以直接在图上划词：
 
-- **Left-drag:** hold the left mouse button and move to select a screenshot region. **Left-click:** select the window under the pointer (or the whole monitor when none). While you move the pointer, the window it is over is outlined automatically.
-- **Right-click:** exit the capture, the same as **Esc** (ignored while the canvas is locked).
-- After selecting, dragging inside the area moves it. Choose a drawing tool from the floating toolbar (or press its key) to draw with the mouse or ordinary pen input; choose the same tool again to go back to moving the area. Hover over a toolbar button to see its name and shortcut.
-- Hover over an edge or corner for a moment, then drag to resize. Marks stay where you drew them; anything outside the selected area is left out of the copied image.
-- **Double-click**, press **Ctrl** on its own, press **Enter**, or click the **Copy** button to copy and close. Then paste into your chat or document with **Ctrl+V**.
-- Press **Esc** (fixed, not configurable), **right-click**, or click the toolbar's **Cancel** button to cancel and keep your previous clipboard.
-- Press **T**, click the toolbar's **Pin** button (left of Copy), or click the **middle mouse button** to pin the finished image on the screen where you selected it and close the capture. Drag a pinned image to move it (it can be dragged past any screen edge), scroll the wheel over it to zoom (the point under the pointer stays put), and **right-click** it or press **Space** to edit it: the capture toolbar opens on the pinned image, with no dimming mask or selection frame. With no tool chosen, dragging moves the pin itself (the editor reopens when you let go); choose a tool to annotate it, with every tool available. Leaving the editor in any way (Esc, right-click, the pin key, middle-click, Copy or Save) writes the annotations back into the same pin; use Undo or Clear before leaving to discard them. Press **Esc** or double-click a pin to close it (click it first so it has focus for Esc and Space). The pin key can be changed in **Input schema**.
-- Press **S** or click the toolbar's **Save** button to save a PNG to your Windows **Downloads** folder and close, leaving the clipboard unchanged.
-- For longer drawing sessions, press **Shift** once to lock the canvas and again to unlock. While locked, double-clicks, pen double-taps, and repeated Space taps draw normally without finishing; Copy/Cancel keyboard shortcuts (including Enter and Escape) are disabled. Use the toolbar **Copy**, **Save** or **Cancel** button to finish. A black padlock fades in at the captured area's top-right corner, stays visible while locked, and fades out when unlocked. It is excluded from the copied image. New captures start unlocked.
+- **拖动**选择文字，可以跨行；**双击**选中一个词（一个英文单词、一段连续汉字或一个符号）；**Ctrl+A** 全选；单击空白处取消选择。
+- **Ctrl+C** 或 **Enter** 复制所选文字，什么都没选时复制全部文字，提示条会显示复制了多少个字符。
+- **Esc**、右键或再按一次 **O**（文字识别按钮）退出实况文字，选择别的工具也会退出。实况文字期间选区固定不动，别的快捷键暂不响应，工具栏按钮仍然可用（例如复制图片）。
 
-The toolbar and selection handles stay out of the copied image. If copying fails because another app holds the clipboard, your drawing stays open so you can double-click, press Ctrl, or click Copy to retry.
+识别的是截图本身，不含你画的标注。识别在后台线程里进行，不会卡住界面；没有识别到文字时会提示，剪贴板保持不变。
 
-## Controls
+### 截图翻译
 
-The toolbar buttons run from left to right:
+选好区域后，点击工具栏的 **截图翻译** 按钮（在文字识别右边，图标是 A 加「文」），或按 **F**：极限截图会先识别选区里的文字，再把每一段 **翻译后盖回原位**。背景色和字色取自原图，字号自动缩放到刚好放进原来的位置；相连的换行会合并成一段再翻译，译文更通顺。
 
-| Button | What it does | Keyboard shortcut |
+- 已经在实况文字里时，按钮和 **F** 在「译文」和「原文」之间切换；**Enter** 复制全部译文。
+- 译文可以像识别出的文字一样直接划词：拖动选择、双击选词、Ctrl+A 全选，Ctrl+C 或 Enter 复制所选（没选就复制全部译文）。
+- 译文属于截图的一部分：工具栏的复制、保存和贴图都会带上译文；退出实况文字后译文消失。
+- 翻译用微软 Edge 浏览器自带的免费翻译服务（与必应翻译同一引擎），不需要密钥或注册，需要联网，只发送识别出的文字，不会上传截图。这个接口是非官方的，微软改动后可能失效，失效时提示条会显示原因。
+- 目标语言在托盘菜单的 **截图翻译** 子菜单里选：默认「自动中英互译」（外文译成中文，中文译成英文），也可固定为简体中文、English、日本語、한국어；已经是目标语言的文字不翻译。
+- **F** 是固定键，不在快捷键设置里；如果你把 F 分配给了别的功能，则以那个功能为准，仍可点按钮翻译。
+
+### 录屏
+
+选好区域后，点击工具栏的 **录屏** 按钮（在截图翻译右边，图标是一台摄像机）：截图界面关闭，开始录制选区里的画面（含鼠标指针），选区外围会出现一圈红框，旁边有一条小控制条。
+
+- 点控制条上的 **停止** 保存，**放弃** 则丢弃；也可以再按一次截图快捷键，或在托盘菜单里点 **停止录屏并保存**。
+- 视频是 H.264 的 MP4（30 帧/秒，不含声音），保存到 Windows 的 **下载** 文件夹，文件名形如 `JShot 录屏 2026-12-18 153000.mp4`，保存后会在资源管理器里选中它。
+- 选区至少 64 × 64 像素（宽高会取偶数）；红框和控制条不会录进视频。
+- 用 Windows 自带的 Media Foundation 编码，有硬件编码器时自动使用，不增加程序体积。
+
+有两种识别引擎，在托盘菜单的 **文字识别** 子菜单里切换：
+
+- **系统默认**（系统文字识别）：使用 Windows 自带的 OCR，离线、不用下载，也不增加程序体积。需要系统里装有对应语言的"光学字符识别"语言包（中文版 Windows 一般已带；没有时会提示怎么添加）。它会在汉字之间插入多余的空格，极限截图会自动清理。
+- **高精度识别（PP-OCRv6）**：使用 PaddleOCR 最新一代 PP-OCRv6 的多语言检测加识别模型（small 档），通过 ONNX Runtime 在本机运行，通常比系统识别更准，中英文混排尤其明显。第一次使用时点 **下载高精度模型**（约 44 MB），下载在后台进行，期间可以继续截图，完成后自动切换到高精度识别。文件保存在 `%LOCALAPPDATA%\JShot\ocr`（约 54 MB），随时可以在同一个子菜单里 **删除高精度识别模型**。下载使用系统代理设置，依次尝试多个镜像（PyPI 及其国内镜像，失败时再试 ModelScope），每个文件都用 SHA-256 校验，不通过就不会使用。运行库取自微软官方发布的 ONNX Runtime，模型是 RapidOCR 整理的 PP-OCRv6 ONNX 版本。如果高精度引擎无法使用（例如缺少 Visual C++ 运行库），会自动改用系统识别并给出提示。
+
+## 截图与涂画
+
+调用极限截图时，屏幕会定格。
+
+- **左键拖动**：按住左键移动，框选截图区域。**左键单击**：选中鼠标所在的窗口（没有窗口则选中整个显示器）。移动鼠标时，鼠标下的窗口会被自动框出。
+- **右键单击**：退出截图，等同于 **Esc**（画布锁定时无效）。
+- 选区确定后，在区域内拖动会移动它。从浮动工具栏选择绘图工具（或按对应按键），就可以用鼠标或普通手写笔绘制；再选一次同一个工具会回到"移动选区"。把鼠标悬停在工具栏按钮上可以看到它的名称和快捷键。
+- 把鼠标停在边缘或角上片刻，再拖动即可调整大小。标注留在你画的位置；选区之外的部分不会出现在复制的图片里。
+- **双击**、单独按 **Ctrl**、按 **Enter**，或点击 **复制** 按钮，即可复制并关闭，然后用 **Ctrl+V** 粘贴到聊天或文档里。
+- 按 **Esc**（固定，不可修改）、**右键单击**，或点击工具栏的 **取消** 按钮，即可取消并保留原来的剪贴板内容。
+- 按 **T**、点击工具栏的 **钉图** 按钮（在复制左边），或按 **鼠标中键**，即可把完成的图片钉在屏幕上你选区所在的位置，并关闭截图。拖动贴图可以移动它（可以拖出任意屏幕边缘），在贴图上滚动滚轮可以缩放（鼠标所指的那一点保持不动）；**右键**贴图或按 **空格** 可以编辑它：截图工具栏会在贴图上打开，没有压暗遮罩，也没有选框。没选工具时，拖动的是贴图本身（松手后编辑器会重新打开）；选择一个工具就可以在贴图上标注，所有工具都可用。无论以何种方式离开编辑器（Esc、右键、钉图键、中键、复制或保存），标注都会写回同一张贴图；离开前用撤销或清除可以放弃标注。按 **Esc** 或双击可以关闭贴图（先点一下贴图，让它获得焦点，Esc 和空格才有效）。钉图键可以在 **快捷键设置** 中修改。
+- 按 **L** 或点击工具栏的 **长截图** 按钮（在钉图右边），可以把选区内的可滚动内容（浏览器网页、文档、聊天记录等）拼接成一张长图。选区至少要有 80 × 150 像素。开始后截图界面会隐藏，选区外围出现一圈蓝紫色细框，旁边（默认在下方）出现一条控制条，显示已拼接的高度，并有 **完成** 和 **取消** 两个按钮；**Enter** 同样是完成，**Esc** 是取消。极限截图会把鼠标指针停在选区中央，用滚轮自动向下滚动：每一步滚动选区高度的 40% 左右，等画面稳定后截取并拼接，过程中请不要移动鼠标。连续三次没有新内容（到底了）、长度达到上限或无法对齐时会自动完成。滚动结束后，控制条会变成三个按钮让你选择去向：**复制**（复制到剪贴板，开启 **保存本地** 时还会存一份 PNG；也可以直接按 **Enter**）、**保存**（把 PNG 存到下载文件夹，不动剪贴板；保存失败时会改为复制）、**放弃**（也可以按 **Esc**）。长截图不包含你在选区里画的标注；页面上固定不动的页眉、页脚占比不大时仍能对齐，但可能在长图里重复出现。
+- 按 **S** 或点击工具栏的 **保存** 按钮，会把 PNG 保存到 Windows 的 **下载** 文件夹并关闭，剪贴板保持不变。
+- 长时间绘制时，按一次 **Shift** 锁定画布，再按一次解锁。锁定期间，双击、笔的双击、连续点按空格都会正常绘制而不会结束截图；复制和取消的键盘快捷键（包括 Enter 和 Esc）被禁用，请用工具栏的 **复制**、**保存** 或 **取消** 按钮来结束。选区右上角会淡入一个黑色挂锁，锁定期间一直显示，解锁后淡出，它不会出现在复制的图片里。新的截图总是从未锁定状态开始。
+
+工具栏和选区手柄不会出现在复制的图片里。如果复制因为别的软件占用了剪贴板而失败，你的画面会保持打开，可以双击、按 Ctrl 或点击复制来重试。
+
+## 操作说明
+
+工具栏按钮从左到右依次是：
+
+| 按钮 | 作用 | 快捷键 |
 | --- | --- | --- |
-| Pen (pencil) | Draw a freehand line: hold the left mouse button and move | `1` |
-| Arrow | Drag from the arrow's tail to where you want it to point | `2` |
-| Rectangle | Drag between two opposite corners to outline an area | `3` |
-| Text (T) | Click inside the area, then type (Chinese input works). Enter or Esc finishes the text; click elsewhere to start another | `4` |
-| Numbered mark (circled 1) | Click to place the next number | `5` |
-| Mosaic (checkerboard) | Drag over an area to pixelate that part of the screenshot (marks you draw stay on top) | `6` |
-| Pin (thumbtack) | Pin the finished image on the screen and close the capture | `T` or middle-click |
-| Copy (overlapping pages) | Copy the finished image and close the capture | `Ctrl` on its own or `Enter` |
-| Save (download arrow) | Save the finished image as a PNG in your Windows **Downloads** folder and close the capture. The clipboard is left unchanged. If saving fails, the capture stays open so you can retry | `S` |
-| Cancel (cross) | Close the capture without copying | `Esc` (fixed) or right-click |
+| 画笔（铅笔） | 手绘线条：按住左键并移动 | `1` |
+| 箭头 | 从箭尾拖动到你想指向的位置 | `2` |
+| 矩形 | 在对角两点之间拖动，框出一个区域 | `3` |
+| 文字（T） | 在区域内单击，然后输入（支持中文输入法）。Enter 或 Esc 结束输入；点击别处可以开始另一段文字 | `4` |
+| 序号（带圈的 1） | 单击放置下一个序号 | `5` |
+| 打码（棋盘格） | 拖动框选区域，把截图的这一部分做成马赛克（你画的标注始终在它上面） | `6` |
+| 钉图（图钉） | 把完成的图片钉在屏幕上并关闭截图 | `T` 或中键 |
+| 长截图（上下两张图加向下箭头） | 对选区做滚动截图：选区内的内容自动向下滚动，拼接成一张长图，再选择复制或保存 | `L` |
+| 文字识别（扫描框里一个 T） | 识别选区里的文字并叠加在原图上，可直接划词复制（引擎在托盘菜单“文字识别”里选） | `O` |
+| 截图翻译（A 加「文」） | 识别选区文字并翻译，直接盖回原位，可划词复制，也会随截图一起复制或保存（目标语言在托盘菜单“截图翻译”里选） | `F` |
+| 录屏（摄像机） | 录制选区画面为 MP4，保存到下载文件夹；控制条上点停止或放弃 | 无 |
+| 复制（叠放的两页） | 复制完成的图片并关闭截图 | 单独按 `Ctrl` 或 `Enter` |
+| 保存（下载箭头） | 把完成的图片以 PNG 保存到 Windows 的 **下载** 文件夹并关闭截图，剪贴板保持不变。保存失败时截图会保持打开，可以重试 | `S` |
+| 取消（叉） | 不复制，直接关闭截图 | `Esc`（固定）或右键 |
 
-You can click a tool or press its number key. The selected tool has a gray background; the toolbar's right end shows the live size of the selected area in pixels; with no tool selected, dragging inside the area moves it.
+你可以点击工具，也可以按它的数字键。选中的工具有灰色底；工具栏最右端实时显示选区的像素尺寸；没有选中任何工具时，在区域内拖动会移动它。
 
-The other controls depend on whether you have selected an area:
+其他操作取决于你是否已经选好了区域：
 
-| When | Input | Action |
+| 时机 | 输入 | 作用 |
 | --- | --- | --- |
-| Any time outside a capture | `Ctrl+Alt+A` | Open JShot and freeze the screen |
-| Before selecting | Left-drag / left-click | Select an area / select the window under the pointer (whole monitor if none) |
-| Any time during a capture | Right-click | Exit the capture, like `Esc` |
-| Before selecting | Double-click | Copy the window under the pointer immediately |
-| After selecting | Double-click | Copy the image and close |
-| After selecting | Left-drag inside the area (no tool selected) | Move the selected area |
-| After selecting | Hover on an edge or corner, then drag | Resize the selected area |
-| After selecting | Pin key or middle-click | Pin the image on screen (drag to move, wheel to zoom, right-click/`Space` to edit and annotate it in place, `Esc`/double-click to close) |
-| After selecting | `Z` / `Y` | Undo / redo |
-| After selecting | `R` | Clear all marks, keeping the area, background, and tool; undo with `Z` |
-| During a capture | `Space` | Act like the left mouse button at the pointer: tap to click, or hold and move to drag |
-| During a capture | Double-tap `Space` | Act like a double-click |
-| During a capture | `Esc` | Cancel without copying (while typing text, the first Esc only finishes the text) |
+| 截图之外的任何时候 | `Ctrl+Alt+A` | 打开极限截图并定格屏幕 |
+| 选择区域之前 | 左键拖动 / 左键单击 | 框选区域 / 选中鼠标所在窗口（没有窗口则选中整个显示器） |
+| 截图期间的任何时候 | 右键单击 | 退出截图，等同于 `Esc` |
+| 选择区域之前 | 双击 | 立即复制鼠标所在的窗口 |
+| 选择区域之后 | 双击 | 复制图片并关闭 |
+| 选择区域之后 | 在区域内左键拖动（未选工具） | 移动选区 |
+| 选择区域之后 | 悬停在边缘或角上，再拖动 | 调整选区大小 |
+| 选择区域之后 | 钉图键或中键 | 把图片钉在屏幕上（拖动移动，滚轮缩放，右键或 `空格` 就地编辑和标注，`Esc` 或双击关闭） |
+| 选择区域之后 | `L` 或工具栏的长截图按钮 | 对选区做长截图（自动滚动并拼接） |
+| 选择区域之后 | `O` 或工具栏的文字识别按钮 | 识别选区里的文字，原位划词复制 |
+| 选择区域之后 | `F` 或工具栏的截图翻译按钮 | 识别并翻译选区文字，直接盖回原位（已在实况文字里时切换译文/原文） |
+| 选择区域之后 | 工具栏的录屏按钮 | 录制选区，保存为 MP4 到下载文件夹 |
+| 选择区域之后 | `Z` / `Y` | 撤销 / 重做 |
+| 选择区域之后 | `R` | 清除所有标注，保留区域、背景和工具；可用 `Z` 撤销 |
+| 截图期间 | `空格` | 相当于在鼠标位置按下左键：轻按是单击，按住并移动是拖动 |
+| 截图期间 | 连按两次 `空格` | 相当于双击 |
+| 截图期间 | `Esc` | 取消且不复制（输入文字时，第一次 Esc 只是结束文字） |
 
-Double-click quickly and keep the pointer nearly still. JShot uses its own short double-click timing, which may differ from your Windows setting. If the first click starts a mark, JShot removes that mark before copying. Double-click completion works inside or outside the selected area, except on toolbar buttons, while resizing, or while the canvas is locked. Mouse clicks, stylus taps, and Space taps are counted separately.
+双击时请快速点击，并让鼠标几乎保持不动。极限截图使用自己较短的双击时间，可能与你的 Windows 设置不同。如果第一次点击开始了一个标注，复制前会先移除这个标注。双击完成在选区内外都有效，但在工具栏按钮上、调整大小时或画布锁定时除外。鼠标点击、手写笔轻点和空格轻按是分别计数的。
 
-## Privacy and limitations
+## 隐私与限制
 
-Your images stay yours. JShot works entirely on your device, without internet connections or image uploads.
+你的图片始终属于你。极限截图完全在你的设备上运行，不上传任何图片。程序只会在你主动选择“下载高精度模型”时联网，下载运行库和模型文件；文字识别本身始终在本机进行。
 
-HDR captures may not reproduce on-screen colors accurately.
+HDR 截图可能无法准确还原屏幕上的颜色。
 
-## License
+## 许可证
 
-JShot is available under the [MIT License](LICENSE).
+极限截图使用 [MIT 许可证](LICENSE)。

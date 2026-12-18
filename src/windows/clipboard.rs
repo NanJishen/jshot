@@ -162,6 +162,25 @@ pub(super) unsafe fn publish(owner: HWND, image: Image) -> Result<Publication> {
     }
 }
 
+/// Put plain text on the clipboard, replacing whatever is there.
+pub(super) unsafe fn set_text(owner: HWND, text: &str) -> Result<()> {
+    let bytes: Vec<u8> = text
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    // Prepare before opening the clipboard, so preparation errors preserve existing data.
+    let memory = ClipboardMemory::new(&bytes)?;
+    OpenClipboard(owner)?;
+    let result = (|| {
+        EmptyClipboard()?;
+        // 13 is CF_UNICODETEXT.
+        memory.transfer(13)
+    })();
+    let _ = CloseClipboard();
+    result
+}
+
 pub(super) fn start_encoding() {
     PENDING.with(|slot| {
         if let Some(pending) = slot.borrow_mut().as_mut() {

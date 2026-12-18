@@ -82,10 +82,10 @@ dir
 如果列表里能看到 `Cargo.toml`，说明位置正确。看不到的话，用 `cd` 进入正确的文件夹，例如：
 
 ```powershell
-cd D:\projects\JShot-1.0.1
+cd D:\projects\JShot-1.1.0
 ```
 
-> 路径里有空格时要加引号：`cd "D:\my projects\JShot-1.0.1"`
+> 路径里有空格时要加引号：`cd "D:\my projects\JShot-1.1.0"`
 
 ---
 
@@ -147,8 +147,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/Package.ps1
 
 ```
 dist\JShot\jshot.exe                    ← 便携版程序文件夹
-dist\JShot-1.0.1-windows-x64.zip        ← 压缩包，可以直接发给别人
-dist\JShot-1.0.1-windows-x64.zip.sha256 ← 校验文件
+dist\JShot-1.1.0-windows-x64.zip        ← 压缩包，可以直接发给别人
+dist\JShot-1.1.0-windows-x64.zip.sha256 ← 校验文件
 ```
 
 打包完成后，双击项目根目录里的 **`Start JShot.cmd`**，就会启动 `dist\JShot\jshot.exe` 并进入截图状态。
@@ -212,14 +212,14 @@ Ctrl+Alt+A 被别的软件占用了。关闭占用它的软件，或在 JShot �
 ## 八、项目里有什么（简单了解）
 
 ```
-JShot-1.0.1/
+JShot-1.1.0/
 ├─ Cargo.toml        项目配置（名称 jshot、版本、依赖）
 ├─ Cargo.lock        依赖版本锁定文件（不要手动改）
 ├─ src/              程序源代码（Rust）
 ├─ assets/           图标和资源（jshot.svg / jshot.ico / jshot.png / jshot.rc / jshot.manifest）
 ├─ tools/            打包、测试、生成图标的脚本
 ├─ Start JShot.cmd   打包后双击启动
-├─ README.md         英文使用说明
+├─ README.md         中文使用说明（README.en.md 为英文版）
 ├─ DESIGN.md         设计与行为说明
 └─ newdever.md       本文件：新手上手指南
 ```

@@ -49,6 +49,95 @@ impl SaveToLocal {
     }
 }
 
+/// Which engine reads text from a screenshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OcrEngine {
+    /// The recognizer built into Windows: nothing to download.
+    #[default]
+    System,
+    /// PP-OCRv6 models run through a downloaded ONNX Runtime: more accurate.
+    Precise,
+}
+
+impl OcrEngine {
+    pub fn load(path: &Path) -> io::Result<Self> {
+        Ok(
+            match read_table(path)?
+                .get("ocr_engine")
+                .and_then(toml::Value::as_str)
+            {
+                Some("precise") => Self::Precise,
+                _ => Self::System,
+            },
+        )
+    }
+
+    pub fn save(self, path: &Path) -> io::Result<()> {
+        let mut table = read_table(path)?;
+        table.insert(
+            "ocr_engine".into(),
+            toml::Value::String(
+                match self {
+                    Self::System => "system",
+                    Self::Precise => "precise",
+                }
+                .into(),
+            ),
+        );
+        save_table(path, &table)
+    }
+}
+
+/// Which language in-place translation writes. `Auto` turns foreign text into Chinese and
+/// Chinese text into English.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TranslateTarget {
+    #[default]
+    Auto,
+    Chinese,
+    English,
+    Japanese,
+    Korean,
+}
+
+impl TranslateTarget {
+    pub const ALL: [Self; 5] = [
+        Self::Auto,
+        Self::Chinese,
+        Self::English,
+        Self::Japanese,
+        Self::Korean,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Chinese => "zh",
+            Self::English => "en",
+            Self::Japanese => "ja",
+            Self::Korean => "ko",
+        }
+    }
+
+    pub fn load(path: &Path) -> io::Result<Self> {
+        let table = read_table(path)?;
+        let value = table.get("translate_target").and_then(toml::Value::as_str);
+        Ok(Self::ALL
+            .into_iter()
+            .find(|target| Some(target.key()) == value)
+            .unwrap_or_default())
+    }
+
+    pub fn save(self, path: &Path) -> io::Result<()> {
+        let mut table = read_table(path)?;
+        table.insert(
+            "translate_target".into(),
+            toml::Value::String(self.key().into()),
+        );
+        save_table(path, &table)
+    }
+}
+
 pub(crate) fn save_table(path: &Path, table: &toml::Table) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -85,6 +174,42 @@ pub fn path() -> io::Result<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ocr_engine_defaults_to_system_and_keeps_other_settings() {
+        let directory = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(".tmp")
+            .join(format!("ocr-engine-{}", std::process::id()));
+        let path = directory.join("settings.toml");
+        let _ = fs::remove_dir_all(&directory);
+        assert_eq!(OcrEngine::load(&path).unwrap(), OcrEngine::System);
+        Theme::Light.save(&path).unwrap();
+        OcrEngine::Precise.save(&path).unwrap();
+        assert_eq!(OcrEngine::load(&path).unwrap(), OcrEngine::Precise);
+        assert_eq!(Theme::load(&path).unwrap(), Theme::Light);
+        OcrEngine::System.save(&path).unwrap();
+        assert_eq!(OcrEngine::load(&path).unwrap(), OcrEngine::System);
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn translate_target_defaults_to_auto_and_keeps_other_settings() {
+        let directory = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(".tmp")
+            .join(format!("translate-target-{}", std::process::id()));
+        let path = directory.join("settings.toml");
+        let _ = fs::remove_dir_all(&directory);
+        assert_eq!(TranslateTarget::load(&path).unwrap(), TranslateTarget::Auto);
+        Theme::Light.save(&path).unwrap();
+        for target in TranslateTarget::ALL {
+            target.save(&path).unwrap();
+            assert_eq!(TranslateTarget::load(&path).unwrap(), target);
+        }
+        assert_eq!(Theme::load(&path).unwrap(), Theme::Light);
+        fs::write(&path, "translate_target = 'klingon'").unwrap();
+        assert_eq!(TranslateTarget::load(&path).unwrap(), TranslateTarget::Auto);
+        let _ = fs::remove_dir_all(&directory);
+    }
 
     #[test]
     fn local_saving_defaults_and_preserves_other_preferences() {

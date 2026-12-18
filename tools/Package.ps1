@@ -12,7 +12,7 @@ try {
     $folder = Join-Path (Get-Location) 'dist/JShot'
     [void][IO.Directory]::CreateDirectory($folder)
     Copy-Item (Join-Path $metadata.target_directory 'release/jshot.exe') $folder -Force
-    Copy-Item 'README.md','LICENSE','THIRD_PARTY_NOTICES.md' $folder -Force
+    Copy-Item 'README.md','README.en.md','LICENSE','THIRD_PARTY_NOTICES.md' $folder -Force
     $assets = Join-Path $folder 'assets'
     [void][IO.Directory]::CreateDirectory($assets)
     Copy-Item 'assets/jshot.svg' $assets -Force

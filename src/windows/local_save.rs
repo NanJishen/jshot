@@ -67,6 +67,29 @@ pub(super) fn save_to_downloads(image: &Image) -> Result<PathBuf, String> {
     .map_err(|e| format!("{}: {e}", directory.display()))
 }
 
+/// A fresh, unused `.mp4` path in the Downloads folder for a screen recording.
+pub(super) fn recording_path() -> Result<PathBuf, String> {
+    let now = unsafe { GetLocalTime() };
+    let directory = downloads()?;
+    fs::create_dir_all(&directory).map_err(|e| format!("{}: {e}", directory.display()))?;
+    let stem = format!(
+        "JShot 录屏 {:04}-{:02}-{:02} {:02}{:02}{:02}",
+        now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
+    );
+    for index in 1u64.. {
+        let suffix = if index == 1 {
+            String::new()
+        } else {
+            format!(" ({index})")
+        };
+        let path = directory.join(format!("{stem}{suffix}.mp4"));
+        if !path.exists() {
+            return Ok(path);
+        }
+    }
+    Err("没有可用的录屏文件名".into())
+}
+
 fn downloads() -> Result<PathBuf, String> {
     unsafe {
         let pointer = SHGetKnownFolderPath(&FOLDERID_Downloads, Default::default(), None)

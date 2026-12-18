@@ -1,0 +1,118 @@
+name: Release
+
+# Push a tag such as v1.1.0 to test, build and publish a GitHub Release. The tag must match the
+# version in Cargo.toml (see the release steps in AGENTS.md). "Run workflow" rebuilds an
+# existing tag and replaces the files on its release.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and publish, e.g. v1.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Check that the tag matches the version
+        shell: pwsh
+        run: |
+          $version = $env:TAG -replace '^v', ''
+          $line = Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1
+          $cargo = $line.Matches[0].Groups[1].Value
+          if ($cargo -ne $version) { throw "Tag $env:TAG does not match version $cargo in Cargo.toml" }
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      # Unit and offscreen checks only; nothing here drives the desktop.
+      - name: Test
+        run: cargo test --locked
+
+  release:
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-release-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-release-${{ runner.os }}-
+
+      # Builds with --locked, packages dist/JShot, and enforces the size budget (20 MB installed,
+      # 10 MB download). Produces dist/JShot-<version>-windows-x64.zip and its .sha256.
+      - name: Build the portable package
+        shell: pwsh
+        run: ./tools/Package.ps1
+
+      - name: Write the release notes
+        shell: pwsh
+        run: |
+          $version = $env:TAG -replace '^v', ''
+          $zip = "dist/JShot-$version-windows-x64.zip"
+          if (-not (Test-Path $zip)) { throw "Expected $zip was not built" }
+          $changelog = Get-Content CHANGELOG.md -Raw -Encoding utf8
+          $pattern = "(?ms)^## \[$([regex]::Escape($version))\]\s*\r?\n(.*?)(?=^## \[|\z)"
+          $match = [regex]::Match($changelog, $pattern)
+          $notes = if ($match.Success) { $match.Groups[1].Value.Trim() } else { "JShot $version" }
+          $hash = (Get-Content "$zip.sha256" -Raw).Split(' ')[0].Trim()
+          $name = "JShot-$version-windows-x64.zip"
+          $tick = [string][char]96
+          $text = "$notes`n`n---`n`n**SHA-256** of $name :`n`n$tick$hash$tick`n"
+          [IO.File]::WriteAllText("$PWD/release-notes.md", $text, [Text.UTF8Encoding]::new($false))
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:TAG -replace '^v', ''
+          $files = @("dist/JShot-$version-windows-x64.zip", "dist/JShot-$version-windows-x64.zip.sha256")
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG @files --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Could not upload to the existing release" }
+          } else {
+            $flags = @()
+            if ($version -match '-') { $flags += '--prerelease' }
+            gh release create $env:TAG @files --title "极限截图 JShot $version" --notes-file release-notes.md --verify-tag @flags
+            if ($LASTEXITCODE -ne 0) { throw "Could not create the release" }
+          }

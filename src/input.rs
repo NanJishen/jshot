@@ -10,6 +10,8 @@ pub enum Action {
     Number,
     Mosaic,
     Pin,
+    LongShot,
+    Ocr,
     Copy,
     Save,
     Undo,
@@ -17,7 +19,7 @@ pub enum Action {
     Clear,
 }
 impl Action {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Pen,
         Self::Arrow,
         Self::Rectangle,
@@ -25,6 +27,8 @@ impl Action {
         Self::Number,
         Self::Mosaic,
         Self::Pin,
+        Self::LongShot,
+        Self::Ocr,
         Self::Copy,
         Self::Save,
         Self::Undo,
@@ -40,6 +44,8 @@ impl Action {
             Self::Number => "序号标记",
             Self::Mosaic => "打码",
             Self::Pin => "钉图",
+            Self::LongShot => "长截图",
+            Self::Ocr => "文字识别",
             Self::Copy => "复制并关闭",
             Self::Save => "保存并关闭",
             Self::Undo => "撤销",
@@ -56,6 +62,8 @@ impl Action {
             "number",
             "mosaic",
             "pin",
+            "longshot",
+            "ocr",
             "copy",
             "save",
             "undo",
@@ -110,14 +118,14 @@ impl Shortcut {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bindings {
     pub capture: Shortcut,
-    keys: [u16; 12],
+    keys: [u16; 14],
 }
 impl Default for Bindings {
     fn default() -> Self {
         Self {
             capture: Shortcut::default(),
             keys: [
-                0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x54, 0x11, 0x53, 0x5a, 0x59, 0x52,
+                0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x54, 0x4c, 0x4f, 0x11, 0x53, 0x5a, 0x59, 0x52,
             ],
         }
     }
@@ -314,6 +322,8 @@ mod tests {
         assert_eq!(bindings.key(Action::Text), 0x34);
         assert_eq!(bindings.key(Action::Number), 0x35);
         assert_eq!(bindings.key(Action::Mosaic), 0x36);
+        assert_eq!(bindings.key(Action::LongShot), 0x4c);
+        assert_eq!(bindings.key(Action::Ocr), 0x4f);
         assert_eq!(bindings.key(Action::Pin), 0x54);
         assert_eq!(bindings.action(0x1b), None);
         let mut bindings = bindings;

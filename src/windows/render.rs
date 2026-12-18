@@ -1,5 +1,6 @@
 use crate::{
     document::{Annotation, Document, Point, Rect, Tool},
+    livetext::TextLine,
     settings::Theme,
 };
 use ::windows::{
@@ -216,8 +217,34 @@ struct InkCache {
 }
 
 pub const TOOLBAR_CELL: f32 = 40.;
-/// Buttons on the toolbar: six tools, pin, copy, save and cancel.
-pub const TOOLBAR_BUTTONS: usize = 10;
+/// What live text shows: every recognized line, and the part the user has selected. Boxes are
+/// left, top, right, bottom in overlay pixels.
+pub struct TextOverlay {
+    pub lines: Vec<[f32; 4]>,
+    pub selected: Vec<[f32; 4]>,
+}
+/// A translated paragraph to draw over the text it replaces: the box of the original, the
+/// translation, and the original's background and text colors (RGB).
+pub struct TranslatedBlock {
+    pub rect: [f32; 4],
+    pub rows: usize,
+    pub pitch: f32,
+    pub text: String,
+    pub background: [u8; 3],
+    pub foreground: [u8; 3],
+}
+/// A translation laid out once (sized to fit its box), so painting only draws it.
+struct FittedBlock {
+    /// The covered area, and where the text starts inside it.
+    rect: Rect,
+    text_at: Point,
+    layout: IDWriteTextLayout,
+    background: D2D1_COLOR_F,
+    foreground: D2D1_COLOR_F,
+}
+/// Buttons on the toolbar: six tools, pin, long screenshot, text recognition, screenshot
+/// translation, screen recording, copy, save and cancel.
+pub const TOOLBAR_BUTTONS: usize = 14;
 /// Padding on each side of the live selection size at the toolbar's right end.
 pub const READOUT_PADDING: f32 = 13.;
 /// The live selection size shown at the toolbar's right end, e.g. `1280 × 720 px`.
@@ -231,22 +258,27 @@ pub fn readout_label(selection: Rect) -> String {
 /// Icon drawn for the action at `action` (its index in `Action::ALL`).
 fn action_glyph(action: usize) -> usize {
     match action {
-        3 => 13,              // text
-        4 => 3,               // number
-        5 => 15,              // mosaic
-        6 => 14,              // pin
-        7 => 4,               // copy
-        8 => 12,              // save
-        9..=11 => action - 3, // undo, redo, clear
+        3 => 13,               // text
+        4 => 3,                // number
+        5 => 15,               // mosaic
+        6 => 14,               // pin
+        7 => 16,               // long screenshot
+        8 => 17,               // text recognition
+        9 => 4,                // copy
+        10 => 12,              // save
+        11..=13 => action - 5, // undo, redo, clear
         other => other,
     }
 }
-/// Toolbar cells follow the action order up to Save, then a final Cancel cell (icon 5).
+/// Toolbar cells follow the action order up to text recognition, then translation and recording
+/// (which have no action of their own), copy and save, and a final Cancel cell (icon 5).
 fn toolbar_glyph(index: usize) -> usize {
-    if index == 9 {
-        5
-    } else {
-        action_glyph(index)
+    match index {
+        9 => 18,                            // screenshot translation
+        10 => 19,                           // screen recording
+        11 | 12 => action_glyph(index - 2), // copy, save
+        13 => 5,                            // cancel
+        other => action_glyph(other),
     }
 }
 pub const TOOLBAR_HEIGHT: f32 = 44.;
@@ -291,6 +323,10 @@ pub struct Renderer {
     ink: RefCell<Option<InkCache>>,
     /// No dimming mask, selection border or handles: used while editing a pinned image in place.
     pub frameless: Cell<bool>,
+    /// Recognized-text boxes and the selected part, drawn over the screenshot.
+    text_overlay: RefCell<Option<TextOverlay>>,
+    /// Screenshot translation, drawn over the screenshot (and exported with it).
+    translation: RefCell<Vec<FittedBlock>>,
 }
 impl Renderer {
     pub unsafe fn new(
@@ -354,9 +390,161 @@ impl Renderer {
             rounded_stroke,
             ink: RefCell::new(None),
             frameless: Cell::new(false),
+            text_overlay: RefCell::new(None),
+            translation: RefCell::new(Vec::new()),
         })
     }
     /// Width in pixels of `text` set in the small interface font.
+    pub fn set_text_overlay(&self, overlay: Option<TextOverlay>) {
+        *self.text_overlay.borrow_mut() = overlay;
+    }
+    pub fn clear_translation(&self) {
+        self.translation.borrow_mut().clear();
+    }
+    /// The characters of a laid-out text, one `TextLine` per visual line, with the x position of
+    /// each character, so that the translation can be selected like recognized text.
+    unsafe fn text_lines(
+        layout: &IDWriteTextLayout,
+        text: &str,
+        origin: Point,
+        first_row: usize,
+    ) -> Result<Vec<TextLine>> {
+        let mut count = 0u32;
+        // Asking for the count with no buffer reports "insufficient buffer" by design.
+        let _ = layout.GetLineMetrics(None, &mut count);
+        let mut lines = vec![DWRITE_LINE_METRICS::default(); count as usize];
+        layout.GetLineMetrics(Some(&mut lines), &mut count)?;
+        let mut chars = text.chars();
+        let mut offset = 0u32;
+        let mut out = Vec::new();
+        for (row, line) in lines.iter().take(count as usize).enumerate() {
+            let end = offset + line.length;
+            // (character, left, right, top, bottom) for every character of this line.
+            let mut cells: Vec<(char, f32, f32, f32, f32)> = Vec::new();
+            while offset < end {
+                let Some(c) = chars.next() else { break };
+                if !c.is_control() {
+                    let (mut x, mut y) = (0f32, 0f32);
+                    let mut m = DWRITE_HIT_TEST_METRICS::default();
+                    layout.HitTestTextPosition(offset, false, &mut x, &mut y, &mut m)?;
+                    cells.push((c, m.left, m.left + m.width, m.top, m.top + m.height));
+                }
+                offset += c.len_utf16() as u32;
+            }
+            while cells.last().is_some_and(|cell| cell.0.is_whitespace()) {
+                cells.pop();
+            }
+            let (Some(first), Some(last)) = (cells.first(), cells.last()) else {
+                continue;
+            };
+            let rect = [
+                origin.x + first.1,
+                origin.y + cells.iter().map(|c| c.3).fold(f32::MAX, f32::min),
+                origin.x + last.2,
+                origin.y + cells.iter().map(|c| c.4).fold(f32::MIN, f32::max),
+            ];
+            let text: String = cells.iter().map(|c| c.0).collect();
+            let centers: Vec<f32> = cells.iter().map(|c| origin.x + (c.1 + c.2) / 2.).collect();
+            out.push(TextLine::from_centers(
+                rect,
+                &text,
+                &centers,
+                first_row + row,
+            ));
+        }
+        Ok(out)
+    }
+    /// Lay out each translation at the largest size that fits its box, once. Returns the lines of
+    /// the laid-out text, in the same coordinates as the boxes.
+    pub unsafe fn set_translation(&self, blocks: Vec<TranslatedBlock>) -> Result<Vec<TextLine>> {
+        let mut fitted = Vec::with_capacity(blocks.len());
+        let mut text_lines = Vec::new();
+        for block in blocks {
+            let [left, top, right, bottom] = block.rect;
+            let width = (right - left).max(1.);
+            let height = (bottom - top).max(1.);
+            let locale = match crate::translate::locale(&block.text) {
+                "ja-jp" => w!("ja-jp"),
+                "ko-kr" => w!("ko-kr"),
+                "zh-cn" => w!("zh-cn"),
+                _ => w!("en-us"),
+            };
+            let wide: Vec<u16> = block.text.encode_utf16().collect();
+            let make = |size: f32| -> Result<IDWriteTextLayout> {
+                let format = self.write.CreateTextFormat(
+                    w!("Segoe UI"),
+                    None,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size,
+                    locale,
+                )?;
+                format.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+                self.write.CreateTextLayout(&wide, &format, width, 8192.)
+            };
+            let used = |layout: &IDWriteTextLayout| -> f32 {
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                let _ = layout.GetMetrics(&mut metrics);
+                metrics.height
+            };
+            let high = (block.pitch * 0.8).max(6.);
+            let low = (9. * self.scale).min(high);
+            // The largest size that fits the box: the biggest one if it already does, otherwise a
+            // short binary search (never below the minimum, which may then overflow downwards).
+            let fits = |layout: &IDWriteTextLayout| used(layout) <= height * 1.02;
+            let mut best = make(high)?;
+            if !fits(&best) {
+                let (mut lo, mut hi) = (low, high);
+                best = make(lo)?;
+                for _ in 0..7 {
+                    let mid = (lo + hi) / 2.;
+                    let layout = make(mid)?;
+                    if fits(&layout) {
+                        lo = mid;
+                        best = layout;
+                    } else {
+                        hi = mid;
+                    }
+                }
+            }
+            // A single row is centered on the original line; longer text starts at the top.
+            let text_height = used(&best);
+            let offset = if block.rows <= 1 {
+                ((height - text_height) / 2.).max(0.)
+            } else {
+                0.
+            };
+            let pad = 2. * self.scale;
+            let covered_bottom = bottom.max(top + offset + text_height);
+            let rgb = |c: [u8; 3]| {
+                color(
+                    c[0] as f32 / 255.,
+                    c[1] as f32 / 255.,
+                    c[2] as f32 / 255.,
+                    1.,
+                )
+            };
+            let origin = Point::new(left, top + offset);
+            // Every visual line of every block gets its own row number.
+            let first_row = fitted.len() * 1000;
+            text_lines.extend(Self::text_lines(&best, &block.text, origin, first_row)?);
+            fitted.push(FittedBlock {
+                rect: Rect {
+                    left: left - pad,
+                    top: top - pad,
+                    right: right + pad,
+                    bottom: covered_bottom + pad,
+                },
+                text_at: Point::new(left, top + offset),
+                layout: best,
+                background: rgb(block.background),
+                foreground: rgb(block.foreground),
+            });
+        }
+        *self.translation.borrow_mut() = fitted;
+        Ok(text_lines)
+    }
     pub unsafe fn small_text_width(&self, text: &str) -> f32 {
         let wide: Vec<u16> = text.encode_utf16().collect();
         self.write
@@ -386,6 +574,26 @@ impl Renderer {
             DWRITE_MEASURING_MODE_NATURAL,
         );
     }
+    /// Cover the original text with its translation.
+    unsafe fn draw_translation(&self, target: &ID2D1RenderTarget) -> Result<()> {
+        let blocks = self.translation.borrow();
+        if blocks.is_empty() {
+            return Ok(());
+        }
+        let brush = target.CreateSolidColorBrush(&color(0., 0., 0., 1.), None)?;
+        for block in blocks.iter() {
+            brush.SetColor(&block.background);
+            target.FillRectangle(&rect(block.rect), &brush);
+            brush.SetColor(&block.foreground);
+            target.DrawTextLayout(
+                point(block.text_at),
+                &block.layout,
+                &brush,
+                D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+            );
+        }
+        Ok(())
+    }
     unsafe fn image(
         &self,
         target: &ID2D1RenderTarget,
@@ -406,6 +614,7 @@ impl Renderer {
             target.PushAxisAlignedClip(&rect(selection), D2D1_ANTIALIAS_MODE_ALIASED);
             let ink = target.CreateSolidColorBrush(&ANNOTATION_INK, None)?;
             let result: Result<()> = (|| {
+                self.draw_translation(target)?;
                 // Mosaics pixelate the screenshot itself, so they sit beneath every other mark.
                 for a in doc
                     .annotations
@@ -969,6 +1178,47 @@ impl Renderer {
                 target.DrawGeometry(&path, brush, 1.8 * self.scale, Some(&self.rounded_stroke));
                 line(12., 14., 12., 17.);
             }
+            19 => {
+                // Screen recording: a video camera.
+                box_at(3., 7., 15., 17.);
+                line(15., 10.5, 21., 7.);
+                line(21., 7., 21., 17.);
+                line(21., 17., 15., 13.5);
+            }
+            18 => {
+                // Screenshot translation: a letter A and a Chinese character, one over the other.
+                box_at(2.5, 3., 13., 13.5);
+                line(5., 11., 7.75, 5.5);
+                line(7.75, 5.5, 10.5, 11.);
+                line(6., 9.5, 9.5, 9.5);
+                box_at(11., 10.5, 21.5, 21.);
+                line(13., 13.5, 19.5, 13.5);
+                line(16.25, 12., 16.25, 13.5);
+                line(14., 18.5, 18.5, 13.5);
+                line(14., 14.5, 18.75, 18.75);
+            }
+            17 => {
+                // Text recognition: scan corners around a letter T.
+                line(4., 8., 4., 4.);
+                line(4., 4., 8., 4.);
+                line(16., 4., 20., 4.);
+                line(20., 4., 20., 8.);
+                line(4., 16., 4., 20.);
+                line(4., 20., 8., 20.);
+                line(16., 20., 20., 20.);
+                line(20., 20., 20., 16.);
+                line(9., 9., 15., 9.);
+                line(12., 9., 12., 16.);
+            }
+            16 => {
+                // Long screenshot: two frames stacked into one tall picture, with a downward
+                // arrow beside them.
+                box_at(3.5, 3., 14.5, 11.);
+                box_at(3.5, 13., 14.5, 21.);
+                line(19., 5., 19., 19.);
+                line(16.5, 16.5, 19., 19.);
+                line(19., 19., 21.5, 16.5);
+            }
             15 => {
                 // Mosaic: a checkerboard.
                 box_at(4., 4., 20., 20.);
@@ -1037,7 +1287,7 @@ impl Renderer {
         target.PopAxisAlignedClip();
         result
     }
-    pub unsafe fn schema_keys(&self, bindings: &crate::input::Bindings) -> Result<[Rect; 13]> {
+    pub unsafe fn schema_keys(&self, bindings: &crate::input::Bindings) -> Result<[Rect; 15]> {
         let format = self.write.CreateTextFormat(
             w!("Segoe UI"),
             None,
@@ -1047,7 +1297,7 @@ impl Renderer {
             11. * self.scale,
             w!("zh-cn"),
         )?;
-        let mut keys = [Rect::default(); 13];
+        let mut keys = [Rect::default(); 15];
         for (index, rect) in keys.iter_mut().enumerate() {
             let text: Vec<u16> = super::schema::label(bindings, index)
                 .encode_utf16()
@@ -1096,7 +1346,7 @@ impl Renderer {
         target: &ID2D1RenderTarget,
         bindings: &crate::input::Bindings,
         listening: Option<usize>,
-        controls: &[[f32; 3]; 15],
+        controls: &[[f32; 3]; 17],
     ) -> Result<()> {
         use super::schema::{self, WIDTH};
         let (surface, foreground, key, selected, muted) = match self.theme {
@@ -1243,7 +1493,7 @@ impl Renderer {
                 }
             }
         }
-        for (index, r) in [(13, schema::reset_rect()), (14, schema::close_rect())] {
+        for (index, r) in [(15, schema::reset_rect()), (16, schema::close_rect())] {
             let [emphasis, _, enabled] = controls[index];
             let background = target.CreateSolidColorBrush(&blend(surface, key, emphasis), None)?;
             let foreground =
@@ -1257,7 +1507,7 @@ impl Renderer {
             };
             self.icon(
                 target,
-                if index == 13 { 10 } else { 5 },
+                if index == 15 { 10 } else { 5 },
                 r,
                 &foreground,
                 14.,
@@ -1314,10 +1564,10 @@ impl Renderer {
                 None,
             );
         }
-        // Separates the finishing actions (pin, copy, save) from undo, redo and clear.
+        // Separates the finishing actions (pin, long screenshot, copy, save) from undo, redo, clear.
         target.DrawLine(
-            point(Point::new(172. * self.scale, 214. * self.scale)),
-            point(Point::new(172. * self.scale, 230. * self.scale)),
+            point(Point::new(194. * self.scale, 214. * self.scale)),
+            point(Point::new(194. * self.scale, 230. * self.scale)),
             &key_brush,
             self.scale,
             None,
@@ -1358,6 +1608,35 @@ impl Renderer {
             };
             let panel = target.CreateSolidColorBrush(&panel_color, None)?;
             let foreground = target.CreateSolidColorBrush(&foreground_color, None)?;
+            if let Some(overlay) = self.text_overlay.borrow().as_ref() {
+                let faint = target.CreateSolidColorBrush(
+                    &D2D1_COLOR_F {
+                        a: 0.13,
+                        ..INTERFACE_ACCENT
+                    },
+                    None,
+                )?;
+                let strong = target.CreateSolidColorBrush(
+                    &D2D1_COLOR_F {
+                        a: 0.42,
+                        ..INTERFACE_ACCENT
+                    },
+                    None,
+                )?;
+                for (boxes, brush) in [(&overlay.lines, &faint), (&overlay.selected, &strong)] {
+                    for [left, top, right, bottom] in boxes {
+                        target.FillRectangle(
+                            &rect(Rect {
+                                left: *left,
+                                top: *top,
+                                right: *right,
+                                bottom: *bottom,
+                            }),
+                            brush,
+                        );
+                    }
+                }
+            }
             if !self.frameless.get() {
                 if let Some(r) = doc.selection.or(selecting) {
                     for outside in [

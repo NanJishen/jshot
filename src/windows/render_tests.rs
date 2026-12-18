@@ -230,11 +230,11 @@ fn schema_renders_both_themes_and_recording_at_common_dpi_without_desktop_input(
                     "Capture keycap must fit the reference's measured text width"
                 );
                 assert!(
-                    (keys[8].width() - 32.).abs() < 2.,
+                    (keys[10].width() - 32.).abs() < 2.,
                     "Ctrl keycap must not use character-count padding"
                 );
-                assert_eq!(keys[7].top, 248.);
-                assert_eq!(super::super::schema::HEIGHT - keys[7].bottom, 21.);
+                assert_eq!(keys[8].top, 248.);
+                assert_eq!(super::super::schema::HEIGHT - keys[8].bottom, 21.);
                 renderer.paint_schema_on(&target, &bindings, None, None, None)?;
                 let pixel = |x: f32, y: f32| {
                     let index =
@@ -242,7 +242,7 @@ fn schema_renders_both_themes_and_recording_at_common_dpi_without_desktop_input(
                     &surface.pixels()[index..index + 3]
                 };
                 assert_ne!(
-                    pixel(92., 208.),
+                    pixel(125., 208.),
                     &[216, 101, 88],
                     "the Copy control must not be highlighted"
                 );
@@ -340,7 +340,7 @@ fn schema_renders_both_themes_and_recording_at_common_dpi_without_desktop_input(
                     header_distance(super::super::schema::reset_rect(), foreground) < 12,
                     "available Reset must match Close's foreground contrast"
                 );
-                for index in [1, 13, 14] {
+                for index in [1, 15, 16] {
                     renderer.paint_schema_on(&target, &changed, None, None, Some(index))?;
                     let hovered = surface.pixels().to_vec();
                     renderer.paint_schema_on(&target, &changed, Some(index), None, None)?;

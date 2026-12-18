@@ -1,6 +1,6 @@
 [package]
 name = "jshot"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 license = "MIT"
 description = "Capture, scribble, and paste. A small native Windows annotation app."
@@ -10,6 +10,8 @@ default = ["stroke-natural"]
 stroke-natural = []
 
 [dependencies]
+# ONNX Runtime is loaded from a DLL that is downloaded on demand, so nothing is bundled.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
 toml = { version = "1.1.8", default-features = false, features = ["std", "parse", "display", "serde"] }
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
@@ -20,7 +22,10 @@ windows = { version = "0.58", features = [
   "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Ime",
   "Win32_UI_HiDpi", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Input_Pointer",
   "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common",
-  "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Dwm"
+  "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Dwm",
+  "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr",
+  "Storage_Streams",
+  "Win32_System_WinRT", "Win32_Networking_WinHttp", "Win32_Media_MediaFoundation"
 ] }
 
 [build-dependencies]

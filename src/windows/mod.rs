@@ -2,20 +2,27 @@ mod capture;
 mod clipboard;
 #[cfg(test)]
 mod completion_tests;
+mod download;
+mod http;
 #[cfg(test)]
 mod icon_tests;
 #[cfg(test)]
 mod input_tests;
 mod local_save;
+mod longshot;
+mod record;
+mod ocr_setup;
 mod pin;
 mod render;
 mod schema;
 mod startup;
+mod sysocr;
 
 use crate::{
     document::{hit_edge, resize, Document, Point, Rect, Tool},
     input::{Action, Bindings},
-    settings::{self, SaveToLocal, Theme},
+    livetext::{Caret, Layer, TextLine},
+    settings::{self, OcrEngine, SaveToLocal, Theme, TranslateTarget},
 };
 use ::windows::{
     core::*,
@@ -37,6 +44,7 @@ use ::windows::{
 use std::{
     cell::RefCell,
     mem::size_of,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -69,6 +77,35 @@ const QUIT: usize = 2;
 const START_AT_LOGIN: usize = 5;
 const INPUT_SCHEMA: usize = 6;
 const SAVE_TO_LOCAL: usize = 7;
+const OCR_SYSTEM: usize = 8;
+const OCR_PRECISE: usize = 9;
+const OCR_DOWNLOAD: usize = 10;
+const OCR_REMOVE: usize = 11;
+const RECORD_STOP: usize = 12;
+/// Menu items 20..25 choose the screenshot translation language, in `TranslateTarget::ALL` order.
+const TRANSLATE_TARGET: usize = 20;
+/// Posted by the recognition worker thread when it has a result.
+const OCR_DONE: u32 = WM_APP + 44;
+/// Recognition result handed from the worker thread: text, plus a note when a fallback was used.
+/// What to do with a finished long screenshot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LongShotEnd {
+    Copy,
+    Save,
+    Discard,
+}
+/// Posted by the translation worker thread when it has a result.
+const TRANSLATE_DONE: u32 = WM_APP + 45;
+/// Translation result handed from the worker thread, with the epoch it was asked in.
+type TranslateSlot = Arc<
+    Mutex<
+        Option<(
+            u64,
+            std::result::Result<Vec<crate::translate::Block>, String>,
+        )>,
+    >,
+>;
+type OcrSlot = Arc<Mutex<Option<std::result::Result<(Vec<TextLine>, Option<String>), String>>>>;
 const SAVE_TIMER: usize = 2;
 const RETRY_KEY: &str = "按 Enter 重试";
 const RETRY_CLICK: &str = "点击复制按钮重试";
@@ -110,11 +147,13 @@ impl Drop for TrayIcon {
 }
 
 struct InputHints {
-    toolbar: [String; 10],
+    toolbar: [String; 14],
     workflow: String,
     locked_workflow: String,
     // Shown while annotating a pinned image, whose frame is fixed.
     editing_workflow: String,
+    // Shown while recognized text can be selected on the image.
+    text_layer: String,
     selection: String,
 }
 impl InputHints {
@@ -128,6 +167,16 @@ impl InputHints {
                 format!("序号标记 · {} · 单击放置", bindings.label(Action::Number)),
                 format!("打码 · {} · 拖动框选要遮挡的区域", bindings.label(Action::Mosaic)),
                 format!("钉图到屏幕 · {} 或鼠标中键", bindings.label(Action::Pin)),
+                format!(
+                    "长截图 · {} · 自动滚动并拼接选区内容，Enter 完成",
+                    bindings.label(Action::LongShot)
+                ),
+                format!(
+                    "文字识别 · {} · 识别选区里的文字并复制",
+                    bindings.label(Action::Ocr)
+                ),
+                "截图翻译 · F · 识别选区文字并翻译，直接盖回原位".to_string(),
+                "录屏 · 录制选区内的画面，保存为 MP4 到下载文件夹".to_string(),
                 format!("复制图片并关闭 · {} 或 Enter", bindings.label(Action::Copy)),
                 format!("保存图片到下载文件夹并关闭 · {}", bindings.label(Action::Save)),
                 "取消截图 · 右键或 Esc".to_string(),
@@ -150,6 +199,8 @@ impl InputHints {
                 bindings.label(Action::Undo),
                 bindings.label(Action::Pin)
             ),
+            text_layer: "拖动选择文字 · 双击选词 · Ctrl+A 全选 · Ctrl+C 或 Enter 复制（没选就复制全部）· F 截图翻译 · Esc 退出"
+                .to_string(),
             // Nothing is shown before an area is chosen.
             selection: String::new(),
         }
@@ -212,6 +263,20 @@ unsafe extern "system" fn collect_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
     BOOL(1)
 }
 
+/// Recognized text laid over the screenshot, in overlay coordinates, with the current selection.
+struct TextLayer {
+    layer: Layer,
+    anchor: Option<Caret>,
+    caret: Option<Caret>,
+    dragging: bool,
+    last_click: Option<(Instant, Point)>,
+    // The translation drawn over the text, as plain text for copying, while it is shown; the
+    // layer then holds the translated lines (so they can be selected) and `original` the
+    // recognized ones.
+    translated: Option<String>,
+    original: Option<Layer>,
+}
+
 // Shift the selection by the pointer delta without changing its size or leaving the screen.
 fn translate(original: Rect, from: Point, to: Point, bounds: Rect) -> Rect {
     let dx = (to.x - from.x)
@@ -265,6 +330,21 @@ struct App {
     high_surrogate: u16,
     // The pinned image being edited; it is hidden meanwhile and restored or replaced afterwards.
     editing_pin: Option<HWND>,
+    // A running long (scrolling) screenshot, which has no overlay of its own.
+    longshot: Option<longshot::Session>,
+    recorder: Option<record::Session>,
+    ocr_engine: OcrEngine,
+    ocr_busy: bool,
+    ocr_slot: OcrSlot,
+    // Live text: the recognized text, selectable in place, while it is shown.
+    text_layer: Option<TextLayer>,
+    translate_target: TranslateTarget,
+    translate_busy: bool,
+    translate_slot: TranslateSlot,
+    // Bumped whenever live text ends, so a late translation is not shown on something else.
+    translate_epoch: u64,
+    // The translate button was pressed before live text existed: translate as soon as it does.
+    translate_after_ocr: bool,
     // Visible top-level windows (top to bottom) captured when the overlay opens, in overlay coordinates.
     windows: Vec<Rect>,
     hover_window: Option<Rect>,
@@ -295,7 +375,7 @@ impl App {
     /// Start a capture. With `editing`, the pinned image in that window is drawn into the frozen
     /// screen and pre-selected, so the capture toolbar can keep annotating it.
     unsafe fn begin_capture(&mut self, editing: Option<HWND>) -> Result<()> {
-        if self.visible {
+        if self.visible || self.longshot.is_some() || self.recorder.is_some() {
             return Ok(());
         }
         // The window must not appear in the screenshot; it comes back when the capture ends.
@@ -372,6 +452,7 @@ impl App {
         self.hover = None;
         self.space = false;
         self.hint.clear();
+        self.drop_text_layer();
         if let (Some(window), Some(area)) = (editing, edit_area) {
             let frame = Rect {
                 left: (area.left - self.origin.x) as f32,
@@ -402,6 +483,7 @@ impl App {
     unsafe fn close_overlay(&mut self) {
         // Any way of leaving the editor keeps the annotations: write them into the pin first.
         self.commit_pin_edit();
+        self.drop_text_layer();
         self.visible = false;
         self.reset_lock();
         self.click_start = None;
@@ -440,6 +522,7 @@ impl App {
     }
     /// Pick a drawing tool; picking the active tool again returns to dragging the selection.
     fn choose_tool(&mut self, tool: Tool) {
+        self.drop_text_layer();
         self.doc.finish();
         if self.doc.drawing && self.doc.tool == tool {
             self.doc.drawing = false;
@@ -651,6 +734,532 @@ impl App {
             );
         }
     }
+    /// The BGRA pixels of the selected area of the screenshot itself, without the marks drawn on it.
+    fn selection_pixels(&self, selection: Rect) -> Vec<u8> {
+        let (left, top) = (selection.left as usize, selection.top as usize);
+        let (width, height) = (selection.width() as usize, selection.height() as usize);
+        let stride = self.full.width() as usize * 4;
+        let mut crop = Vec::with_capacity(width * height * 4);
+        for row in 0..height {
+            let start = (top + row) * stride + left * 4;
+            crop.extend_from_slice(&self.pixels[start..start + width * 4]);
+        }
+        crop
+    }
+    /// Read the text in the selected area (the screenshot itself, without the marks drawn on it)
+    /// and copy it to the clipboard. The recognition runs on a worker thread.
+    unsafe fn recognize_text(&mut self) {
+        self.flush_click();
+        if self.text_layer.is_some() {
+            // Pressing the button again leaves live text.
+            self.exit_text_layer();
+            return;
+        }
+        if self.ocr_busy {
+            return;
+        }
+        let Some(selection) = self.doc.selection else {
+            return;
+        };
+        let (width, height) = (selection.width() as usize, selection.height() as usize);
+        if width < 8 || height < 8 {
+            self.hint = "选区太小，无法识别文字".to_string();
+            self.repaint();
+            return;
+        }
+        let crop = self.selection_pixels(selection);
+        self.ocr_busy = true;
+        self.hint = "正在识别文字…".to_string();
+        self.repaint();
+        let (engine, slot, window) = (self.ocr_engine, self.ocr_slot.clone(), self.hwnd.0 as isize);
+        std::thread::spawn(move || {
+            let result = ocr_setup::read_text(engine, &crop, width as i32, height as i32);
+            if let Ok(mut guard) = slot.lock() {
+                *guard = Some(result);
+            }
+            unsafe {
+                let _ = PostMessageW(HWND(window as _), OCR_DONE, WPARAM(0), LPARAM(0));
+            }
+        });
+    }
+    unsafe fn finish_recognition(&mut self) {
+        self.ocr_busy = false;
+        let translate = std::mem::take(&mut self.translate_after_ocr);
+        let Some(result) = self.ocr_slot.lock().ok().and_then(|mut slot| slot.take()) else {
+            return;
+        };
+        match result {
+            Ok((lines, note)) => {
+                let mut layer = Layer::new(lines);
+                let selection = self.doc.selection.filter(|_| self.visible);
+                if layer.is_empty() {
+                    self.hint = "没有识别到文字".to_string();
+                } else if let Some(selection) = selection {
+                    // Live text: the words can now be selected where they are on the image.
+                    layer.shift(selection.left, selection.top);
+                    self.hint = note.unwrap_or_default();
+                    self.text_layer = Some(TextLayer {
+                        layer,
+                        anchor: None,
+                        caret: None,
+                        dragging: false,
+                        last_click: None,
+                        translated: None,
+                        original: None,
+                    });
+                    if translate {
+                        self.translate_layer();
+                    }
+                } else {
+                    // The capture was closed meanwhile: keep the result by copying all of it.
+                    let text = layer.all_text();
+                    let _ = clipboard::set_text(self.hwnd, &text);
+                }
+            }
+            Err(error) => {
+                self.hint = "文字识别失败".to_string();
+                show_error(&format!("文字识别失败。\n\n{error}"));
+            }
+        }
+        if self.visible {
+            self.repaint();
+        }
+    }
+    fn sync_text_overlay(&self) {
+        let Some(renderer) = &self.renderer else {
+            return;
+        };
+        renderer.set_text_overlay(self.text_layer.as_ref().map(|state| render::TextOverlay {
+            // The original text is covered while its translation is shown.
+            lines: if state.translated.is_some() {
+                Vec::new()
+            } else {
+                state.layer.boxes()
+            },
+            selected: match (state.anchor, state.caret) {
+                (Some(a), Some(b)) => state.layer.highlights(a, b),
+                _ => Vec::new(),
+            },
+        }));
+    }
+    /// Leave live text, taking any translation off the screenshot with it.
+    fn drop_text_layer(&mut self) {
+        self.text_layer = None;
+        self.translate_epoch += 1;
+        if let Some(renderer) = &self.renderer {
+            renderer.clear_translation();
+        }
+    }
+    unsafe fn exit_text_layer(&mut self) {
+        self.drop_text_layer();
+        self.hint.clear();
+        self.repaint();
+    }
+    unsafe fn layer_down(&mut self, p: Point) {
+        let (margin, near) = (3. * self.scale, 6. * self.scale);
+        let Some(state) = self.text_layer.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        let double = state.last_click.is_some_and(|(at, q)| {
+            now.duration_since(at) < Duration::from_millis(400)
+                && (p.x - q.x).abs() + (p.y - q.y).abs() < near
+        });
+        state.last_click = Some((now, p));
+        if !state.layer.is_over_text(p.x, p.y, margin) {
+            state.anchor = None;
+            state.caret = None;
+            state.dragging = false;
+        } else if double {
+            if let Some((start, end)) = state.layer.word_at(p.x, p.y) {
+                state.anchor = Some(start);
+                state.caret = Some(end);
+            }
+            state.dragging = false;
+        } else {
+            let caret = state.layer.caret_at(p.x, p.y);
+            state.anchor = caret;
+            state.caret = caret;
+            state.dragging = true;
+        }
+        self.hint.clear();
+        self.repaint();
+    }
+    unsafe fn layer_move(&mut self, p: Point) {
+        if let Some(state) = self.text_layer.as_mut() {
+            if state.dragging {
+                state.caret = state.layer.caret_at(p.x, p.y);
+            }
+        }
+        self.set_cursor();
+        self.repaint();
+    }
+    unsafe fn layer_up(&mut self) {
+        if let Some(state) = self.text_layer.as_mut() {
+            state.dragging = false;
+            // A click without a drag only clears the selection.
+            if state.anchor == state.caret {
+                state.anchor = None;
+                state.caret = None;
+            }
+        }
+        self.repaint();
+    }
+    /// Copy the selected text, or all of it when nothing is selected.
+    unsafe fn copy_layer_text(&mut self) {
+        let Some(state) = &self.text_layer else {
+            return;
+        };
+        let text = match (state.anchor, state.caret) {
+            (Some(a), Some(b)) if a != b => state.layer.text(a, b),
+            // Nothing selected: all of the translation, one paragraph per line.
+            _ => state
+                .translated
+                .clone()
+                .unwrap_or_else(|| state.layer.all_text()),
+        };
+        if text.is_empty() {
+            return;
+        }
+        let count = text.chars().count();
+        self.hint = match clipboard::set_text(self.hwnd, &text) {
+            Ok(()) => format!("已复制 {count} 个字符"),
+            Err(error) => format!("无法写入剪贴板：{error}"),
+        };
+        self.repaint();
+    }
+    unsafe fn layer_key(&mut self, key: usize) {
+        let control = GetKeyState(0x11) < 0;
+        match key {
+            0x1b => self.exit_text_layer(),
+            0x41 if control => {
+                if let Some(state) = self.text_layer.as_mut() {
+                    if let Some((start, end)) = state.layer.everything() {
+                        state.anchor = Some(start);
+                        state.caret = Some(end);
+                    }
+                }
+                self.repaint();
+            }
+            0x43 if control => self.copy_layer_text(),
+            0x0d => self.copy_layer_text(),
+            0x46 if !control && self.bindings.action(key as u16) != Some(Action::Ocr) => {
+                self.translate_layer()
+            }
+            _ if self.bindings.action(key as u16) == Some(Action::Ocr) => self.exit_text_layer(),
+            _ => {}
+        }
+    }
+    /// The toolbar button and its key: recognize the text first when live text is not shown yet,
+    /// then translate it in place; with live text shown it switches between translation and
+    /// original.
+    unsafe fn translate_action(&mut self) {
+        self.flush_click();
+        if self.text_layer.is_some() {
+            self.translate_layer();
+            return;
+        }
+        if self.ocr_busy {
+            self.translate_after_ocr = true;
+            return;
+        }
+        self.translate_after_ocr = true;
+        self.recognize_text();
+        // Recognition did not start (the area is too small): there is nothing to wait for.
+        if !self.ocr_busy {
+            self.translate_after_ocr = false;
+        }
+    }
+    /// Translate the recognized text in place (or switch back to the original when shown).
+    unsafe fn translate_layer(&mut self) {
+        let Some(state) = self.text_layer.as_mut() else {
+            return;
+        };
+        if state.translated.take().is_some() {
+            if let Some(original) = state.original.take() {
+                state.layer = original;
+            }
+            state.anchor = None;
+            state.caret = None;
+            if let Some(renderer) = &self.renderer {
+                renderer.clear_translation();
+            }
+            self.hint.clear();
+            self.repaint();
+            return;
+        }
+        if self.translate_busy {
+            return;
+        }
+        let Some(selection) = self.doc.selection else {
+            return;
+        };
+        let (width, height) = (selection.width() as usize, selection.height() as usize);
+        // The lines are in screen coordinates; the pixels are cropped, so move the lines back.
+        let mut layer = state.layer.clone();
+        let crop = self.selection_pixels(selection);
+        layer.shift(-selection.left, -selection.top);
+        let lines = layer.lines().to_vec();
+        self.translate_busy = true;
+        self.hint = "正在翻译…".to_string();
+        self.repaint();
+        let (target, slot, window) = (
+            self.translate_target,
+            self.translate_slot.clone(),
+            self.hwnd.0 as isize,
+        );
+        let epoch = self.translate_epoch;
+        std::thread::spawn(move || {
+            let result =
+                crate::translate::run(&http::request, &lines, &crop, width, height, target);
+            if let Ok(mut guard) = slot.lock() {
+                *guard = Some((epoch, result));
+            }
+            unsafe {
+                let _ = PostMessageW(HWND(window as _), TRANSLATE_DONE, WPARAM(0), LPARAM(0));
+            }
+        });
+    }
+    unsafe fn finish_translation(&mut self) {
+        self.translate_busy = false;
+        let Some((epoch, result)) = self
+            .translate_slot
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+        else {
+            return;
+        };
+        let selection = self.doc.selection.filter(|_| self.visible);
+        let (Some(selection), true) = (selection, epoch == self.translate_epoch) else {
+            return;
+        };
+        let (Some(state), Some(renderer)) = (self.text_layer.as_mut(), self.renderer.as_ref())
+        else {
+            return;
+        };
+        match result {
+            Ok(blocks) if blocks.is_empty() => {
+                self.hint = "没有需要翻译的文字".to_string();
+            }
+            Ok(mut blocks) => {
+                for block in &mut blocks {
+                    block.shift(selection.left, selection.top);
+                }
+                let text = blocks
+                    .iter()
+                    .map(|block| block.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let drawn = blocks
+                    .into_iter()
+                    .map(|block| render::TranslatedBlock {
+                        rect: block.rect,
+                        rows: block.rows,
+                        pitch: block.pitch,
+                        text: block.text,
+                        background: block.background,
+                        foreground: block.foreground,
+                    })
+                    .collect();
+                match renderer.set_translation(drawn) {
+                    Ok(lines) => {
+                        let shown = std::mem::replace(&mut state.layer, Layer::new(lines));
+                        state.original = Some(shown);
+                        state.translated = Some(text);
+                        state.anchor = None;
+                        state.caret = None;
+                        self.hint =
+                            "已翻译 · 拖动选择文字复制 · Enter 复制全部译文 · 再按 F 查看原文"
+                                .to_string();
+                    }
+                    Err(error) => self.hint = format!("无法显示译文：{error}"),
+                }
+            }
+            Err(error) => self.hint = format!("翻译失败：{error}"),
+        }
+        self.repaint();
+    }
+    unsafe fn change_translate_target(&mut self, target: TranslateTarget) {
+        self.translate_target = target;
+        if let Err(error) = settings::path().and_then(|path| target.save(&path)) {
+            show_error(&format!("无法保存翻译语言设置。\n\n{error}"));
+        }
+    }
+    unsafe fn change_ocr_engine(&mut self, engine: OcrEngine) {
+        match settings::path().and_then(|path| engine.save(&path)) {
+            Ok(()) => self.ocr_engine = engine,
+            Err(error) => show_error(&format!(
+                "无法保存文字识别设置，已保留原有选择。\n\n{error}"
+            )),
+        }
+    }
+    unsafe fn begin_model_download(&mut self) {
+        if ocr_setup::progress().is_some() {
+            return;
+        }
+        let text = HSTRING::from(format!(
+            "将下载约 {} MB：ONNX Runtime 运行库和 PP-OCRv6 多语言识别模型，保存在 %LOCALAPPDATA%\\JShot\\ocr。\n\n下载在后台进行，期间可以正常使用截图；完成后会自动切换为高精度识别。是否开始下载？",
+            ocr_setup::DOWNLOAD_MEGABYTES
+        ));
+        if MessageBoxW(None, &text, w!("极限截图"), MB_YESNO | MB_ICONQUESTION) == IDYES {
+            ocr_setup::start(self.hwnd);
+        }
+    }
+    unsafe fn finish_model_download(&mut self, ok: bool) {
+        if ok {
+            self.change_ocr_engine(OcrEngine::Precise);
+            let text = HSTRING::from(
+                "高精度识别模型已就绪，已切换为高精度识别。第一次识别需要加载模型，可能稍慢。",
+            );
+            MessageBoxW(None, &text, w!("极限截图"), MB_OK | MB_ICONINFORMATION);
+        } else {
+            show_error(&format!(
+                "高精度识别模型下载失败。\n\n{}\n\n可以稍后在托盘菜单的“文字识别”里重试。",
+                ocr_setup::last_error()
+            ));
+        }
+    }
+    unsafe fn remove_models(&mut self) {
+        match ocr_setup::remove() {
+            Ok(()) => self.change_ocr_engine(OcrEngine::System),
+            Err(error) => show_error(&format!("无法删除高精度识别模型。\n\n{error}")),
+        }
+    }
+    /// Turn the selected area into a long screenshot: the overlay closes and the area is captured
+    /// again and again while it scrolls, until it stops changing or the user finishes.
+    unsafe fn start_long_shot(&mut self) {
+        self.flush_click();
+        if self.editing_pin.is_some() || self.longshot.is_some() {
+            return;
+        }
+        let Some(selection) = self.doc.selection else {
+            return;
+        };
+        if selection.width() < 80. || selection.height() < 150. {
+            self.hint = "长截图的选区至少需要 80 × 150 像素".to_string();
+            self.repaint();
+            return;
+        }
+        let region = RECT {
+            left: self.origin.x + selection.left as i32,
+            top: self.origin.y + selection.top as i32,
+            right: self.origin.x + selection.right as i32,
+            bottom: self.origin.y + selection.bottom as i32,
+        };
+        self.close_overlay();
+        match longshot::start(self.hwnd, region) {
+            Ok(session) => self.longshot = Some(session),
+            Err(error) => show_error(&format!("长截图无法开始。\n\n{error}")),
+        }
+    }
+    /// Turn the selected area into a screen recording: the overlay closes and the area is
+    /// recorded to an MP4 in the Downloads folder until the user stops it.
+    unsafe fn start_recording(&mut self) {
+        self.flush_click();
+        if self.editing_pin.is_some() || self.longshot.is_some() || self.recorder.is_some() {
+            return;
+        }
+        let Some(selection) = self.doc.selection else {
+            return;
+        };
+        if selection.width() < record::MIN_SIZE as f32
+            || selection.height() < record::MIN_SIZE as f32
+        {
+            self.hint = format!(
+                "录屏的选区至少需要 {0} × {0} 像素",
+                record::MIN_SIZE
+            );
+            self.repaint();
+            return;
+        }
+        let region = RECT {
+            left: self.origin.x + selection.left as i32,
+            top: self.origin.y + selection.top as i32,
+            right: self.origin.x + selection.right as i32,
+            bottom: self.origin.y + selection.bottom as i32,
+        };
+        self.close_overlay();
+        match record::start(self.hwnd, region) {
+            Ok(session) => self.recorder = Some(session),
+            Err(error) => show_error(&format!("录屏无法开始。\n\n{error}")),
+        }
+    }
+    /// Stop recording; with `keep` the video is saved and shown in Explorer.
+    unsafe fn finish_recording(&mut self, keep: bool) {
+        let Some(session) = self.recorder.take() else {
+            return;
+        };
+        let saved = session.finish(keep);
+        if let Some(path) = saved {
+            eprintln!("Saved recording: {}", path.display());
+            // Explorer wants `/select,"path"` verbatim; `arg` would quote the whole thing when
+            // the path has spaces, and Explorer then falls back to the Documents folder.
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new("explorer.exe")
+                .raw_arg(format!("/select,\"{}\"", path.display()))
+                .spawn();
+        } else if keep {
+            show_error("录屏没有录到任何画面，未保存文件。");
+        }
+    }
+    /// Enter completes the long screenshot by copying it (or discards if no frame was taken yet).
+    unsafe fn long_shot_done(&mut self) {
+        let Some(session) = self.longshot.as_ref() else {
+            return;
+        };
+        if session.has_picture() {
+            self.finish_long_shot(LongShotEnd::Copy);
+        } else {
+            self.longshot = None;
+        }
+    }
+    unsafe fn finish_long_shot(&mut self, end: LongShotEnd) {
+        let Some(session) = self.longshot.take() else {
+            return;
+        };
+        if end == LongShotEnd::Discard {
+            return;
+        }
+        let Some((pixels, width, height)) = session.into_result() else {
+            return;
+        };
+        if end == LongShotEnd::Save {
+            let saved = clipboard::Image::new(width, height, &pixels)
+                .map_err(|error| error.to_string())
+                .and_then(|image| local_save::save_to_downloads(&image));
+            match saved {
+                Ok(path) => {
+                    eprintln!("Saved long screenshot: {}", path.display());
+                    return;
+                }
+                Err(error) => show_error(&format!(
+                    "长截图保存到下载文件夹失败，已改为复制到剪贴板。\n\n{error}"
+                )),
+            }
+        }
+        self.copy_long_shot(&pixels, width, height);
+    }
+    unsafe fn copy_long_shot(&mut self, pixels: &[u8], width: i32, height: i32) {
+        let result = clipboard::Image::new(width, height, pixels)
+            .and_then(|image| clipboard::publish(self.hwnd, image));
+        match result {
+            Ok(publication) => {
+                clipboard::start_encoding();
+                let image = self.save_to_local.0.then(|| publication.0.clone());
+                drop(publication);
+                if let Some(image) = image {
+                    match self.saves.start(image) {
+                        Ok(()) => {
+                            SetTimer(self.hwnd, SAVE_TIMER, 100, None);
+                        }
+                        Err(error) => Self::save_errors(&[error.to_string()]),
+                    }
+                }
+            }
+            Err(error) => show_error(&format!("长截图复制失败。\n\n{error}")),
+        }
+    }
     /// Hand the mouse to the live pin so it can be dragged; the editor reopens on release.
     unsafe fn drag_pin(&mut self) {
         let Some(window) = self.editing_pin else {
@@ -797,14 +1406,22 @@ impl App {
                     match item {
                         0..=5 => self.choose_tool(Tool::ALL[item]),
                         6 => self.pin(),
-                        7 => self.copy(),
-                        8 => self.save_download(),
-                        9 => self.close_overlay(),
+                        7 => self.start_long_shot(),
+                        8 => self.recognize_text(),
+                        9 => self.translate_action(),
+                        10 => self.start_recording(),
+                        11 => self.copy(),
+                        12 => self.save_download(),
+                        13 => self.close_overlay(),
                         _ => {}
                     }
                     self.repaint();
                     return;
                 }
+            }
+            if self.text_layer.is_some() {
+                self.layer_down(p);
+                return;
             }
             let selection = self.doc.selection.unwrap();
             if resizing {
@@ -856,6 +1473,10 @@ impl App {
         self.up_sample(input, self.cursor(), None, GetMessageTime() as u32);
     }
     unsafe fn up_sample(&mut self, input: Input, p: Point, pressure: Option<f32>, time: u32) {
+        if self.text_layer.is_some() {
+            self.layer_up();
+            return;
+        }
         if self.space != (input == Input::Space) {
             return;
         }
@@ -904,6 +1525,10 @@ impl App {
     }
     unsafe fn moved_sample(&mut self, p: Point, pressure: Option<f32>, time: u32) {
         self.pointer = p;
+        if self.text_layer.is_some() {
+            self.layer_move(p);
+            return;
+        }
         if self.click_start.is_some_and(|click| {
             (p.x - click.point.x).abs() + (p.y - click.point.y).abs() >= 6. * self.scale
         }) {
@@ -941,6 +1566,23 @@ impl App {
         self.repaint();
     }
     unsafe fn set_cursor(&self) {
+        if let Some(state) = &self.text_layer {
+            let over_text =
+                state
+                    .layer
+                    .is_over_text(self.pointer.x, self.pointer.y, 2. * self.scale);
+            let id = if self.toolbar().is_some_and(|r| r.contains(self.pointer)) {
+                IDC_HAND
+            } else if over_text {
+                IDC_IBEAM
+            } else {
+                IDC_ARROW
+            };
+            if let Ok(cursor) = LoadCursorW(None, id) {
+                SetCursor(cursor);
+            }
+            return;
+        }
         let edge = match self.gesture {
             Some(Gesture::Resize { edge, .. }) => edge,
             _ => self
@@ -991,7 +1633,10 @@ impl App {
         if self.locked
             && (key == 0x0d
                 || cancel
-                || matches!(action, Some(Action::Copy | Action::Save | Action::Pin)))
+                || matches!(
+                    action,
+                    Some(Action::Copy | Action::Save | Action::Pin | Action::LongShot)
+                ))
         {
             return;
         }
@@ -1013,6 +1658,11 @@ impl App {
             self.copy();
             return;
         }
+        // F translates, unless it was given to another action.
+        if key == 0x46 && action.is_none() && !repeat && GetKeyState(0x11) >= 0 {
+            self.translate_action();
+            return;
+        }
         match action {
             Some(Action::Copy) if !repeat => self.copy(),
             Some(
@@ -1026,6 +1676,8 @@ impl App {
                 self.choose_tool(Tool::ALL[action as usize]);
             }
             Some(Action::Pin) if !repeat => self.pin(),
+            Some(Action::LongShot) if !repeat => self.start_long_shot(),
+            Some(Action::Ocr) if !repeat => self.recognize_text(),
             Some(Action::Save) if !repeat => self.save_download(),
             Some(Action::Undo) if !repeat => {
                 self.gesture = None;
@@ -1076,9 +1728,9 @@ impl App {
                         .toolbar
                         .get(item)
                         .map(|label| {
-                            if self.locked && item == 7 {
+                            if self.locked && item == 11 {
                                 "复制图片并关闭"
-                            } else if self.locked && item == 9 {
+                            } else if self.locked && item == 13 {
                                 "取消截图"
                             } else {
                                 label.as_str()
@@ -1087,10 +1739,16 @@ impl App {
                         .unwrap_or("")
                 })
             });
+            self.sync_text_overlay();
             let hint = if !self.hint.is_empty() {
                 self.hint.as_str()
             } else if let Some(label) = toolbar_label {
                 label
+            } else if self.text_layer.is_some() {
+                &self.input_hints.text_layer
+            } else if self.doc.selection.is_some() && !self.doc.drawing {
+                // No tool chosen yet: there is nothing to explain.
+                ""
             } else if self.doc.selection.is_some() && self.locked {
                 &self.input_hints.locked_workflow
             } else if self.doc.selection.is_some() && self.editing_pin.is_some() {
@@ -1188,6 +1846,10 @@ impl App {
             } else {
                 MF_STRING
             };
+            if self.recorder.is_some() {
+                let _ = AppendMenuW(menu, MF_STRING, RECORD_STOP, w!("停止录屏并保存"));
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            }
             let _ = AppendMenuW(menu, theme_flags, DARK_THEME, w!("深色主题"));
             let startup_state = startup::enabled();
             let (startup_flags, startup_label) = match &startup_state {
@@ -1206,6 +1868,57 @@ impl App {
                 MF_STRING
             };
             let _ = AppendMenuW(menu, save_flags, SAVE_TO_LOCAL, w!("保存本地"));
+            if let Ok(submenu) = CreatePopupMenu() {
+                let checked = |on: bool| {
+                    if on {
+                        MF_STRING | MF_CHECKED
+                    } else {
+                        MF_STRING
+                    }
+                };
+                let _ = AppendMenuW(
+                    submenu,
+                    checked(self.ocr_engine == OcrEngine::System),
+                    OCR_SYSTEM,
+                    w!("系统默认"),
+                );
+                if let Some(percent) = ocr_setup::progress() {
+                    let label = HSTRING::from(format!("正在下载高精度模型… {percent}%"));
+                    let _ = AppendMenuW(submenu, MF_STRING | MF_GRAYED, OCR_DOWNLOAD, &label);
+                } else if ocr_setup::installed() {
+                    let _ = AppendMenuW(
+                        submenu,
+                        checked(self.ocr_engine == OcrEngine::Precise),
+                        OCR_PRECISE,
+                        w!("高精度识别（PP-OCRv6）"),
+                    );
+                    let _ = AppendMenuW(submenu, MF_SEPARATOR, 0, PCWSTR::null());
+                    let _ = AppendMenuW(submenu, MF_STRING, OCR_REMOVE, w!("删除高精度识别模型"));
+                } else {
+                    let _ = AppendMenuW(submenu, MF_STRING, OCR_DOWNLOAD, w!("下载高精度模型"));
+                }
+                let _ = AppendMenuW(menu, MF_POPUP, submenu.0 as usize, w!("文字识别"));
+            }
+            if let Ok(submenu) = CreatePopupMenu() {
+                let labels = [
+                    w!("自动中英互译"),
+                    w!("简体中文"),
+                    w!("English"),
+                    w!("日本語"),
+                    w!("한국어"),
+                ];
+                for (index, (target, label)) in
+                    TranslateTarget::ALL.into_iter().zip(labels).enumerate()
+                {
+                    let flags = if self.translate_target == target {
+                        MF_STRING | MF_CHECKED
+                    } else {
+                        MF_STRING
+                    };
+                    let _ = AppendMenuW(submenu, flags, TRANSLATE_TARGET + index, label);
+                }
+                let _ = AppendMenuW(menu, MF_POPUP, submenu.0 as usize, w!("截图翻译"));
+            }
             let _ = AppendMenuW(menu, MF_STRING, INPUT_SCHEMA, w!("快捷键设置"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, QUIT, w!("退出"));
@@ -1246,6 +1959,14 @@ impl App {
                     }
                 }
                 SAVE_TO_LOCAL => self.change_save_to_local(),
+                OCR_SYSTEM => self.change_ocr_engine(OcrEngine::System),
+                OCR_PRECISE => self.change_ocr_engine(OcrEngine::Precise),
+                RECORD_STOP => self.finish_recording(true),
+                OCR_DOWNLOAD => self.begin_model_download(),
+                OCR_REMOVE => self.remove_models(),
+                id @ TRANSLATE_TARGET..=24 => {
+                    self.change_translate_target(TranslateTarget::ALL[id - TRANSLATE_TARGET])
+                }
                 QUIT => {
                     let _ = DestroyWindow(self.hwnd);
                 }
@@ -1347,11 +2068,38 @@ impl App {
     unsafe fn dispatch(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
             WM_HOTKEY if wparam.0 == self.hotkey_id as usize || wparam.0 == HOTKEY as usize => {
-                if schema::recording() {
+                if schema::recording() || self.longshot.is_some() {
+                    return Some(LRESULT(0));
+                }
+                // Pressing the capture shortcut during a recording stops and saves it.
+                if self.recorder.is_some() {
+                    self.finish_recording(true);
                     return Some(LRESULT(0));
                 }
                 if let Err(e) = self.activate() {
                     show_error(&format!("截图失败。\n\n{e}"));
+                }
+            }
+            WM_HOTKEY if wparam.0 == longshot::HOTKEY_DONE as usize => self.long_shot_done(),
+            WM_HOTKEY if wparam.0 == longshot::HOTKEY_CANCEL as usize => {
+                self.finish_long_shot(LongShotEnd::Discard)
+            }
+            OCR_DONE => self.finish_recognition(),
+            TRANSLATE_DONE => self.finish_translation(),
+            ocr_setup::DONE => self.finish_model_download(wparam.0 == 1),
+            longshot::COPY => self.finish_long_shot(LongShotEnd::Copy),
+            longshot::SAVE => self.finish_long_shot(LongShotEnd::Save),
+            longshot::CANCEL => self.finish_long_shot(LongShotEnd::Discard),
+            record::STOP => self.finish_recording(true),
+            record::CANCEL => self.finish_recording(false),
+            WM_TIMER if wparam.0 == record::TIMER => {
+                if let Some(session) = self.recorder.as_mut() {
+                    session.tick();
+                }
+            }
+            WM_TIMER if wparam.0 == longshot::TIMER => {
+                if let Some(session) = self.longshot.as_mut() {
+                    session.tick();
                 }
             }
             pin::EDIT => {
@@ -1421,7 +2169,9 @@ impl App {
             }
             WM_RBUTTONDOWN => {}
             WM_RBUTTONUP if self.visible => {
-                if !self.locked {
+                if self.text_layer.is_some() {
+                    self.exit_text_layer();
+                } else if !self.locked {
                     self.close_overlay();
                 }
             }
@@ -1452,6 +2202,9 @@ impl App {
             WM_SETCURSOR if self.visible => {
                 self.set_cursor();
                 return Some(LRESULT(1));
+            }
+            WM_KEYDOWN | WM_SYSKEYDOWN if self.visible && self.text_layer.is_some() => {
+                self.layer_key(wparam.0)
             }
             WM_KEYDOWN | WM_SYSKEYDOWN if self.visible && self.doc.editing_text() => {
                 self.text_key(wparam.0)
@@ -1700,6 +2453,21 @@ pub fn run() -> Result<()> {
                 ime_on: false,
                 high_surrogate: 0,
                 editing_pin: None,
+                longshot: None,
+                recorder: None,
+                ocr_engine: settings::path()
+                    .and_then(|path| OcrEngine::load(&path))
+                    .unwrap_or_default(),
+                ocr_busy: false,
+                ocr_slot: Arc::new(Mutex::new(None)),
+                text_layer: None,
+                translate_target: settings::path()
+                    .and_then(|path| TranslateTarget::load(&path))
+                    .unwrap_or_default(),
+                translate_busy: false,
+                translate_slot: Arc::new(Mutex::new(None)),
+                translate_epoch: 0,
+                translate_after_ocr: false,
                 windows: Vec::new(),
                 hover_window: None,
             })
