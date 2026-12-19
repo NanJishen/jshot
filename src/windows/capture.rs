@@ -91,12 +91,19 @@ impl Surface {
         GdiFlush().ok()?;
         super::clipboard::Image::new(self.width, self.height, self.pixels())
     }
-    pub unsafe fn to_clipboard(&self, owner: HWND) -> Result<super::clipboard::Publication> {
-        GdiFlush().ok()?;
-        super::clipboard::publish(
-            owner,
-            super::clipboard::Image::new(self.width, self.height, self.pixels())?,
-        )
+    /// Like [`Self::to_image`], with the corners rounded by `radius` pixels (0 keeps them square).
+    pub unsafe fn to_image_rounded(&self, radius: i32) -> Result<super::clipboard::Image> {
+        let mut image = self.to_image()?;
+        image.round_corners(radius);
+        Ok(image)
+    }
+    /// Like [`Self::to_clipboard`], with the corners rounded by `radius` pixels.
+    pub unsafe fn to_clipboard_rounded(
+        &self,
+        owner: HWND,
+        radius: i32,
+    ) -> Result<super::clipboard::Publication> {
+        super::clipboard::publish(owner, self.to_image_rounded(radius)?)
     }
 }
 impl Drop for Surface {

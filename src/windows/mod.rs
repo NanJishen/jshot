@@ -10,9 +10,9 @@ mod icon_tests;
 mod input_tests;
 mod local_save;
 mod longshot;
-mod record;
 mod ocr_setup;
 mod pin;
+mod record;
 mod render;
 mod schema;
 mod startup;
@@ -22,7 +22,7 @@ use crate::{
     document::{hit_edge, resize, Document, Point, Rect, Tool},
     input::{Action, Bindings},
     livetext::{Caret, Layer, TextLine},
-    settings::{self, OcrEngine, SaveToLocal, Theme, TranslateTarget},
+    settings::{self, OcrEngine, RoundedCorners, SaveToLocal, Theme, TranslateTarget},
 };
 use ::windows::{
     core::*,
@@ -82,6 +82,7 @@ const OCR_PRECISE: usize = 9;
 const OCR_DOWNLOAD: usize = 10;
 const OCR_REMOVE: usize = 11;
 const RECORD_STOP: usize = 12;
+const ROUNDED_CORNERS: usize = 13;
 /// Menu items 20..25 choose the screenshot translation language, in `TranslateTarget::ALL` order.
 const TRANSLATE_TARGET: usize = 20;
 /// Posted by the recognition worker thread when it has a result.
@@ -168,7 +169,7 @@ impl InputHints {
                 format!("打码 · {} · 拖动框选要遮挡的区域", bindings.label(Action::Mosaic)),
                 format!("钉图到屏幕 · {} 或鼠标中键", bindings.label(Action::Pin)),
                 format!(
-                    "长截图 · {} · 自动滚动并拼接选区内容，Enter 完成",
+                    "长截图 · {} · 手动滚动鼠标，自动拼接选区内容，Enter 完成",
                     bindings.label(Action::LongShot)
                 ),
                 format!(
@@ -299,6 +300,7 @@ struct App {
     renderer: Option<render::Renderer>,
     theme: Theme,
     save_to_local: SaveToLocal,
+    rounded: RoundedCorners,
     saves: local_save::Saves,
     bindings: Bindings,
     input_hints: InputHints,
@@ -582,7 +584,7 @@ impl App {
             .as_ref()
             .unwrap()
             .export(&self.doc, &self.pixels, self.full)
-            .and_then(|surface| surface.to_clipboard(self.hwnd));
+            .and_then(|surface| surface.to_clipboard_rounded(self.hwnd, self.corner_radius()));
         match result {
             Ok(publication) => {
                 eprintln!(
@@ -622,7 +624,7 @@ impl App {
             .as_ref()
             .unwrap()
             .export(&self.doc, &self.pixels, self.full)
-            .and_then(|surface| surface.to_image())
+            .and_then(|surface| surface.to_image_rounded(self.corner_radius()))
             .map_err(|error| error.to_string())
             .and_then(|image| local_save::save_to_downloads(&image));
         match result {
@@ -1166,10 +1168,7 @@ impl App {
         if selection.width() < record::MIN_SIZE as f32
             || selection.height() < record::MIN_SIZE as f32
         {
-            self.hint = format!(
-                "录屏的选区至少需要 {0} × {0} 像素",
-                record::MIN_SIZE
-            );
+            self.hint = format!("录屏的选区至少需要 {0} × {0} 像素", record::MIN_SIZE);
             self.repaint();
             return;
         }
@@ -1830,6 +1829,23 @@ impl App {
             ));
         }
     }
+    /// Corner radius in pixels for copied and saved screenshots (0 when rounding is off).
+    fn corner_radius(&self) -> i32 {
+        if self.rounded.0 {
+            (12. * self.scale).round() as i32
+        } else {
+            0
+        }
+    }
+    unsafe fn change_rounded_corners(&mut self) {
+        let next = RoundedCorners(!self.rounded.0);
+        match settings::path().and_then(|path| next.save(&path)) {
+            Ok(()) => self.rounded = next,
+            Err(error) => show_error(&format!(
+                "无法保存“圆角截图”设置，已保留原有选择。\n\n{error}"
+            )),
+        }
+    }
     unsafe fn change_save_to_local(&mut self) {
         let next = SaveToLocal(!self.save_to_local.0);
         match settings::path().and_then(|path| next.save(&path)) {
@@ -1868,6 +1884,12 @@ impl App {
                 MF_STRING
             };
             let _ = AppendMenuW(menu, save_flags, SAVE_TO_LOCAL, w!("保存本地"));
+            let rounded_flags = if self.rounded.0 {
+                MF_STRING | MF_CHECKED
+            } else {
+                MF_STRING
+            };
+            let _ = AppendMenuW(menu, rounded_flags, ROUNDED_CORNERS, w!("圆角截图"));
             if let Ok(submenu) = CreatePopupMenu() {
                 let checked = |on: bool| {
                     if on {
@@ -1959,6 +1981,7 @@ impl App {
                     }
                 }
                 SAVE_TO_LOCAL => self.change_save_to_local(),
+                ROUNDED_CORNERS => self.change_rounded_corners(),
                 OCR_SYSTEM => self.change_ocr_engine(OcrEngine::System),
                 OCR_PRECISE => self.change_ocr_engine(OcrEngine::Precise),
                 RECORD_STOP => self.finish_recording(true),
@@ -2087,6 +2110,11 @@ impl App {
             OCR_DONE => self.finish_recognition(),
             TRANSLATE_DONE => self.finish_translation(),
             ocr_setup::DONE => self.finish_model_download(wparam.0 == 1),
+            longshot::AUTO => {
+                if let Some(session) = self.longshot.as_mut() {
+                    session.toggle_auto();
+                }
+            }
             longshot::COPY => self.finish_long_shot(LongShotEnd::Copy),
             longshot::SAVE => self.finish_long_shot(LongShotEnd::Save),
             longshot::CANCEL => self.finish_long_shot(LongShotEnd::Discard),
@@ -2424,6 +2452,9 @@ pub fn run() -> Result<()> {
                 theme,
                 save_to_local: settings::path()
                     .and_then(|path| SaveToLocal::load(&path))
+                    .unwrap_or_default(),
+                rounded: settings::path()
+                    .and_then(|path| RoundedCorners::load(&path))
                     .unwrap_or_default(),
                 saves: local_save::Saves::default(),
                 input_hints: InputHints::new(&bindings),

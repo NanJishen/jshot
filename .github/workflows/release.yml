@@ -27,7 +27,7 @@ jobs:
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG }}
 
@@ -42,7 +42,7 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
@@ -61,14 +61,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG }}
 
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry

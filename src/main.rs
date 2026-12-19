@@ -13,6 +13,8 @@ mod settings;
 #[cfg(any(windows, test))]
 mod sha256;
 #[cfg(any(windows, test))]
+mod softmatch;
+#[cfg(any(windows, test))]
 mod stitch;
 mod stroke;
 #[cfg(any(windows, test))]

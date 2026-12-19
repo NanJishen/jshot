@@ -15,6 +15,7 @@ fn app() -> App {
         renderer: None,
         theme: Theme::Dark,
         save_to_local: SaveToLocal::default(),
+        rounded: RoundedCorners::default(),
         saves: local_save::Saves::default(),
         bindings: Bindings::default(),
         input_hints: InputHints::new(&Bindings::default()),

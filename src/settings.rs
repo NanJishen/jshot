@@ -49,6 +49,27 @@ impl SaveToLocal {
     }
 }
 
+/// Whether copied and saved screenshots get rounded (transparent) corners.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RoundedCorners(pub bool);
+
+impl RoundedCorners {
+    pub fn load(path: &Path) -> io::Result<Self> {
+        Ok(Self(
+            read_table(path)?
+                .get("rounded_corners")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false),
+        ))
+    }
+
+    pub fn save(self, path: &Path) -> io::Result<()> {
+        let mut table = read_table(path)?;
+        table.insert("rounded_corners".into(), toml::Value::Boolean(self.0));
+        save_table(path, &table)
+    }
+}
+
 /// Which engine reads text from a screenshot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OcrEngine {
@@ -277,5 +298,20 @@ mod tests {
         assert!(Theme::Light.save(&path).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "theme = [");
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rounded_corners_default_off_and_persist() {
+        let dir = std::env::temp_dir().join(format!("jshot-rounded-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.toml");
+        assert_eq!(RoundedCorners::load(&path).unwrap(), RoundedCorners(false));
+        RoundedCorners(true).save(&path).unwrap();
+        assert_eq!(RoundedCorners::load(&path).unwrap(), RoundedCorners(true));
+        // Other settings stay put.
+        Theme::Light.save(&path).unwrap();
+        assert_eq!(RoundedCorners::load(&path).unwrap(), RoundedCorners(true));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

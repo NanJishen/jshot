@@ -28,12 +28,14 @@ pub fn rows(pixels: &[u8], width: usize) -> Vec<Row> {
             for band in 0..bands {
                 let (from, to) = (band * width / bands, (band + 1) * width / bands);
                 let pixels = &row[from * 4..to * 4];
-                let first = &pixels[..4];
+                // Only the color channels count: the alpha byte of a screen grab is not reliable
+                // (translucent or GPU-composited windows).
+                let first = &pixels[..3];
                 let mut hash = 0xcbf2_9ce4_8422_2325_u64;
                 let mut textured = false;
                 for pixel in pixels.as_chunks::<4>().0 {
-                    textured |= pixel != first;
-                    for &byte in pixel.iter() {
+                    textured |= &pixel[..3] != first;
+                    for &byte in &pixel[..3] {
                         hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
                     }
                 }
@@ -52,6 +54,35 @@ const MIN_AGREEMENT_PERCENT: usize = 80;
 /// A row agrees when this share (in percent) of its textured bands match: a scrollbar thumb or a
 /// hover highlight may differ without spoiling the row.
 const MIN_BAND_PERCENT: u32 = 60;
+/// For every row, the bands whose content is distinctive: textured and seen in at most two rows
+/// of the frame.
+fn rare_bands(rows: &[Row]) -> Vec<u16> {
+    use std::collections::HashMap;
+    let mut counts: Vec<HashMap<u64, u32>> = vec![HashMap::new(); BANDS];
+    for row in rows {
+        for band in 0..BANDS {
+            if row.textured >> band & 1 == 1 {
+                *counts[band].entry(row.bands[band]).or_insert(0) += 1;
+            }
+        }
+    }
+    rows.iter()
+        .map(|row| {
+            (0..BANDS)
+                .filter(|&band| {
+                    row.textured >> band & 1 == 1 && counts[band][&row.bands[band]] <= 2
+                })
+                .fold(0u16, |mask, band| mask | 1 << band)
+        })
+        .collect()
+}
+
+/// The bands behind a voted shift must hold at least this share (in percent) of all textured
+/// band-rows.
+const VOTE_COVERAGE_PERCENT: usize = 40;
+/// In the band-voting fallback the runner-up shift may score at most this share (in percent) of
+/// the winner.
+const VOTE_MARGIN_PERCENT: usize = 70;
 /// A band that stays identical in this share (in percent) of its textured rows does not scroll.
 const STATIC_BAND_PERCENT: usize = 60;
 
@@ -131,10 +162,18 @@ fn scroll_alignment(prev: &[Row], next: &[Row]) -> Option<(usize, usize, usize)>
     let (top, bottom) = fixed_edges(prev, next, moving);
     let min_overlap = (height / 5).max(1);
     let mut best: Option<(usize, usize)> = None;
+    // Fallback: when parts of the screen scroll on their own (a sidebar with its own scrolling,
+    // a second pane, a video), no shift suits every row. The shift most bands agree on wins.
+    let mut votes: Vec<(usize, usize)> = Vec::new();
+    let needed_bands = (moving.count_ones() as usize / 4).max(3);
+    let rare = rare_bands(prev);
     for shift in 1..=height - min_overlap {
         // Rows `i` of `next` against rows `i + shift` of `prev`, leaving out the fixed edges.
         let end = (height - bottom).saturating_sub(shift);
         let (mut textured, mut matches) = (0, 0);
+        let mut band_textured = [0usize; BANDS];
+        let mut band_matches = [0usize; BANDS];
+        let mut band_rare = [0usize; BANDS];
         for i in top..end {
             let (a, b) = (&prev[i + shift], &next[i]);
             let present = (a.textured | b.textured) & moving;
@@ -142,15 +181,50 @@ fn scroll_alignment(prev: &[Row], next: &[Row]) -> Option<(usize, usize, usize)>
                 continue;
             }
             textured += 1;
-            let agreeing = (0..BANDS)
-                .filter(|&band| present >> band & 1 == 1 && a.bands[band] == b.bands[band])
-                .count() as u32;
+            let mut agreeing = 0u32;
+            for band in 0..BANDS {
+                if present >> band & 1 == 1 {
+                    band_textured[band] += 1;
+                    if a.bands[band] == b.bands[band] {
+                        band_matches[band] += 1;
+                        band_rare[band] += usize::from(rare[i + shift] >> band & 1);
+                        agreeing += 1;
+                    }
+                }
+            }
             matches += usize::from(agreeing * 100 >= present.count_ones() * MIN_BAND_PERCENT);
         }
         if textured >= MIN_TEXTURED_ROWS && matches * 100 >= textured * MIN_AGREEMENT_PERCENT {
             let score = matches.saturating_sub((textured - matches) * 3);
             if best.is_none_or(|(most, _)| score > most) {
                 best = Some((score, shift));
+            }
+        }
+        let (mut supporters, mut vote, mut supported_rows) = (0, 0usize, 0usize);
+        for band in 0..BANDS {
+            let (seen, same) = (band_textured[band], band_matches[band]);
+            // Rows that look alike (the same icons and labels in every list entry) say nothing
+            // about the shift: a band only counts with enough distinctive rows agreeing.
+            if band_rare[band] >= MIN_TEXTURED_ROWS && same * 100 >= seen * MIN_AGREEMENT_PERCENT {
+                supporters += 1;
+                supported_rows += seen;
+                vote += band_rare[band].saturating_sub((seen - same) * 3);
+            }
+        }
+        // The shift must also explain most of what is on screen, not just a few quiet bands.
+        let all_rows: usize = band_textured.iter().sum();
+        if supporters >= needed_bands && supported_rows * 100 >= all_rows * VOTE_COVERAGE_PERCENT {
+            votes.push((vote, shift));
+        }
+    }
+    if best.is_none() {
+        // Lists of look-alike rows (same icons and labels in every row) make many shifts agree
+        // in a few bands: the winner must clearly stand out from all the others.
+        votes.sort_unstable_by(|a, b| b.cmp(a));
+        if let Some(&(most, shift)) = votes.first() {
+            let runner_up = votes.get(1).map_or(0, |vote| vote.0);
+            if runner_up * 100 <= most * VOTE_MARGIN_PERCENT {
+                best = Some((most, shift));
             }
         }
     }
@@ -176,6 +250,37 @@ fn bottom_seam_trim(prev: &[Row], next: &[Row], shift: usize, bottom: usize) -> 
     bottom.min(overlap - 1)
 }
 
+/// Rows at the start of `rows` that are one flat color across the whole width.
+fn leading_blank(rows: &[Row]) -> usize {
+    rows.iter().take_while(|row| row.textured == 0).count()
+}
+
+/// Rows at the end of `rows` that are one flat color across the whole width.
+fn trailing_blank(rows: &[Row]) -> usize {
+    rows.iter()
+        .rev()
+        .take_while(|row| row.textured == 0)
+        .count()
+}
+
+/// A blank stretch is the same at any scroll position, so when the whole overlap of two frames is
+/// blank the shift cannot be measured. It is at least `height - blank` rows, where `blank` is the
+/// blank run the frames share; that minimum is used: it never loses new content (everything
+/// below the shared blank run is appended) and only the blank gap may come out shorter.
+const MIN_BLANK_ROWS: usize = 8;
+
+/// Shift when `next` is `prev` scrolled down through a blank stretch.
+fn blank_shift_down(prev: &[Row], next: &[Row]) -> Option<usize> {
+    let shared = trailing_blank(prev).min(leading_blank(next));
+    (shared >= MIN_BLANK_ROWS && shared < prev.len()).then(|| prev.len() - shared)
+}
+
+/// Shift when `next` is `prev` scrolled up through a blank stretch.
+fn blank_shift_up(prev: &[Row], next: &[Row]) -> Option<usize> {
+    let shared = leading_blank(prev).min(trailing_blank(next));
+    (shared >= MIN_BLANK_ROWS && shared < prev.len()).then(|| prev.len() - shared)
+}
+
 pub const MAX_ROWS: usize = 60_000;
 pub const MAX_PIXELS: usize = 150_000_000;
 
@@ -188,6 +293,14 @@ pub struct Stitcher {
     view_top: usize,
     last: Vec<u8>,
     last_rows: Vec<Row>,
+    /// Direction of the latest accepted scroll: true when it went up. Decides which way a
+    /// blank stretch (whose shift cannot be measured) is assumed to have been scrolled.
+    went_up: bool,
+    /// Shift of the latest accepted downward scroll: where the tolerant matcher looks first.
+    last_shift: usize,
+    /// How the latest frame was aligned: "exact" (row fingerprints), "soft" (pixel differences)
+    /// or "blank" (a blank overlap).
+    method: &'static str,
 }
 
 impl Stitcher {
@@ -199,6 +312,9 @@ impl Stitcher {
             pixels: first.clone(),
             view_top: 0,
             last: first,
+            went_up: false,
+            last_shift: 0,
+            method: "exact",
         }
     }
     /// Stitch `frame` after a manual scroll in either direction (down or up). Returns the signed
@@ -206,7 +322,66 @@ impl Stitcher {
     /// be aligned with the last accepted frame.
     pub fn push_manual(&mut self, frame: Vec<u8>) -> Option<isize> {
         let next_rows = rows(&frame, self.width);
-        if let Some((shift, _, bottom)) = scroll_alignment(&self.last_rows, &next_rows) {
+        let down = scroll_alignment(&self.last_rows, &next_rows);
+        let up = if down.is_none() {
+            scroll_alignment(&next_rows, &self.last_rows)
+        } else {
+            None
+        };
+        let mut method = "exact";
+        // Fingerprints need bit-identical rows. When scrolling changed some pixel values (text
+        // drawn at another sub-pixel phase, dithering, a caret) compare how the frames look.
+        let (down, up) = if down.is_none() && up.is_none() {
+            let soft_down = crate::softmatch::align_down(
+                &self.last,
+                &frame,
+                self.width,
+                self.height,
+                self.last_shift,
+            );
+            if soft_down.is_some() {
+                method = "soft";
+                (soft_down, None)
+            } else {
+                let soft_up =
+                    crate::softmatch::align_down(&frame, &self.last, self.width, self.height, 0);
+                if soft_up.is_some() {
+                    method = "soft";
+                }
+                (None, soft_up)
+            }
+        } else {
+            (down, up)
+        };
+        // Neither direction can be measured: if the overlap is blank, assume the scroll went on
+        // the way it was going.
+        let unmeasured = down.is_none() && up.is_none();
+        let (down, up) = if unmeasured {
+            let blank = |shift: usize| Some((shift, 0, 0));
+            if self.went_up {
+                match blank_shift_up(&self.last_rows, &next_rows) {
+                    Some(shift) => (None, blank(shift)),
+                    None => (
+                        blank_shift_down(&self.last_rows, &next_rows).and_then(blank),
+                        None,
+                    ),
+                }
+            } else {
+                match blank_shift_down(&self.last_rows, &next_rows) {
+                    Some(shift) => (blank(shift), None),
+                    None => (
+                        None,
+                        blank_shift_up(&self.last_rows, &next_rows).and_then(blank),
+                    ),
+                }
+            }
+        } else {
+            (down, up)
+        };
+        if unmeasured && (down.is_some() || up.is_some()) {
+            method = "blank";
+        }
+        if let Some((shift, _, bottom)) = down {
             let new_top = self.view_top + shift;
             let total = self.total_rows();
             if new_top + self.height > total {
@@ -228,9 +403,12 @@ impl Stitcher {
             self.view_top = new_top;
             self.last = frame;
             self.last_rows = next_rows;
+            self.went_up = false;
+            self.last_shift = shift;
+            self.method = method;
             return Some(shift as isize);
         }
-        if let Some((shift, top, _)) = scroll_alignment(&next_rows, &self.last_rows) {
+        if let Some((shift, top, _)) = up {
             if shift <= self.view_top {
                 self.view_top -= shift;
             } else {
@@ -256,10 +434,18 @@ impl Stitcher {
             }
             self.last = frame;
             self.last_rows = next_rows;
+            self.went_up = true;
+            self.last_shift = 0;
+            self.method = method;
             return Some(-(shift as isize));
         }
         None
     }
+    /// How the latest accepted frame was aligned: "exact", "soft" or "blank".
+    pub fn last_method(&self) -> &'static str {
+        self.method
+    }
+
     pub fn width(&self) -> usize {
         self.width
     }
@@ -318,7 +504,10 @@ mod tests {
             (152, 32),
             (160, 8),
         ] {
-            assert_eq!(stitcher.push_manual(frame(&page, top, 40)), Some(shift as isize));
+            assert_eq!(
+                stitcher.push_manual(frame(&page, top, 40)),
+                Some(shift as isize)
+            );
         }
         assert_eq!(stitcher.total_rows(), 200);
         assert_eq!(stitcher.into_pixels(), page);
@@ -391,7 +580,10 @@ mod tests {
         assert_eq!(scroll_offset(&rows(&a, WIDTH), &rows(&b, WIDTH)), Some(13));
         let mut stitcher = Stitcher::new(WIDTH, 40, with_sidebar(&page, 0, 40, 8));
         for (top, shift) in [(10, 10), (30, 20), (52, 22), (77, 25)] {
-            assert_eq!(stitcher.push_manual(with_sidebar(&page, top, 40, 8)), Some(shift as isize));
+            assert_eq!(
+                stitcher.push_manual(with_sidebar(&page, top, 40, 8)),
+                Some(shift as isize)
+            );
         }
         assert_eq!(stitcher.total_rows(), 117);
     }
@@ -487,7 +679,10 @@ mod tests {
         assert_eq!(stitcher.push_manual(frame(&full, 80, 40)), Some(30));
         assert_eq!(stitcher.view_top(), 45);
         assert_eq!(stitcher.total_rows(), 85);
-        assert_eq!(stitcher.into_pixels(), full[35 * WIDTH * 4..120 * WIDTH * 4]);
+        assert_eq!(
+            stitcher.into_pixels(),
+            full[35 * WIDTH * 4..120 * WIDTH * 4]
+        );
     }
 
     #[test]
@@ -506,5 +701,132 @@ mod tests {
         assert_eq!(stitcher.push_manual(f2), Some(20));
         assert_eq!(stitcher.total_rows(), 80);
         assert_eq!(stitcher.into_pixels(), full[..80 * WIDTH * 4]);
+    }
+    /// A page with `blank` flat rows in the middle (white space between sections).
+    fn page_with_gap(content: usize, blank: usize) -> Vec<u8> {
+        let mut page = page(content);
+        let at = content / 2 * WIDTH * 4;
+        page.splice(at..at, std::iter::repeat_n(255u8, blank * WIDTH * 4));
+        page
+    }
+    fn textured_rows(pixels: &[u8]) -> usize {
+        rows(pixels, WIDTH)
+            .iter()
+            .filter(|row| row.textured != 0)
+            .count()
+    }
+
+    #[test]
+    fn scrolling_through_blank_space_keeps_stitching_down_and_up() {
+        let page = page_with_gap(400, 500);
+        let total = page.len() / (WIDTH * 4);
+        let mut stitcher = Stitcher::new(WIDTH, 150, frame(&page, 0, 150));
+        let mut top = 0;
+        while top + 30 + 150 <= total {
+            top += 30;
+            // Like the session, ignore a frame identical to the last one (nothing changed).
+            if frame(&page, top, 150) == stitcher.last_frame() {
+                continue;
+            }
+            assert!(
+                stitcher.push_manual(frame(&page, top, 150)).is_some(),
+                "stuck at row {top}"
+            );
+        }
+        // Every row with content made it into the result; only blank rows may be fewer.
+        assert_eq!(textured_rows(stitcher.pixels()), textured_rows(&page));
+        assert!(stitcher.total_rows() <= total);
+        // And back up through the blank stretch.
+        while top >= 30 {
+            top -= 30;
+            if frame(&page, top, 150) == stitcher.last_frame() {
+                continue;
+            }
+            assert!(
+                stitcher.push_manual(frame(&page, top, 150)).is_some(),
+                "stuck going up at row {top}"
+            );
+        }
+        assert_eq!(textured_rows(stitcher.pixels()), textured_rows(&page));
+    }
+    #[test]
+    fn alpha_differences_do_not_break_alignment() {
+        let page = page(300);
+        let mut stitcher = Stitcher::new(WIDTH, 120, frame(&page, 0, 120));
+        let mut next = frame(&page, 40, 120);
+        for pixel in next.as_chunks_mut::<4>().0 {
+            pixel[3] = 0;
+        }
+        assert_eq!(stitcher.push_manual(next), Some(40));
+    }
+    /// A page whose left quarter scrolls on its own (a sidebar that stops after 10 rows).
+    fn own_scrolling_sidebar(main: &[u8], sidebar: &[u8], top: usize, height: usize) -> Vec<u8> {
+        let mut out = frame(main, top, height);
+        let side = frame(sidebar, top.min(10), height);
+        for y in 0..height {
+            let (from, to) = (y * WIDTH * 4, y * WIDTH * 4 + 8 * 4);
+            out[from..to].copy_from_slice(&side[from..to]);
+        }
+        out
+    }
+
+    #[test]
+    fn a_sidebar_that_scrolls_on_its_own_does_not_stop_the_stitching() {
+        let main = page(400);
+        let sidebar: Vec<u8> = page(400).iter().map(|byte| byte.wrapping_add(77)).collect();
+        for shift in [30, 60, 90] {
+            let mut stitcher =
+                Stitcher::new(WIDTH, 160, own_scrolling_sidebar(&main, &sidebar, 0, 160));
+            assert_eq!(
+                stitcher.push_manual(own_scrolling_sidebar(&main, &sidebar, shift, 160)),
+                Some(shift as isize),
+                "shift {shift}"
+            );
+        }
+    }
+    /// Values nudged by a few levels, as when scrolled text is rasterized slightly differently.
+    fn noisy(mut pixels: Vec<u8>, amplitude: i32, mut seed: u64) -> Vec<u8> {
+        for (i, byte) in pixels.iter_mut().enumerate() {
+            if i % 4 == 3 {
+                continue;
+            }
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let nudge = (seed % (2 * amplitude as u64 + 1)) as i32 - amplitude;
+            *byte = (i32::from(*byte) + nudge).clamp(0, 255) as u8;
+        }
+        pixels
+    }
+
+    /// Like real content, neighboring rows look alike (blocks of four rows).
+    fn smooth_page(rows: usize) -> Vec<u8> {
+        let mut page = Vec::new();
+        for y in 0..rows {
+            let block = y / 4;
+            for x in 0..WIDTH {
+                let value = (block * 37 + x * 9 + (block * block) % 17 * 5) as u8;
+                page.extend_from_slice(&[value, value.wrapping_mul(3), value ^ 0x5a, 255]);
+            }
+        }
+        page
+    }
+
+    #[test]
+    fn frames_that_differ_slightly_are_still_stitched() {
+        let page = smooth_page(500);
+        let mut stitcher = Stitcher::new(WIDTH, 200, noisy(frame(&page, 0, 200), 3, 1));
+        let mut top = 0;
+        for step in [40, 70, 55, 90] {
+            top += step;
+            let next = noisy(frame(&page, top, 200), 3, top as u64 + 9);
+            assert_eq!(
+                stitcher.push_manual(next),
+                Some(step as isize),
+                "step {step}"
+            );
+            assert_eq!(stitcher.last_method(), "soft");
+        }
+        assert_eq!(stitcher.total_rows(), top + 200);
     }
 }

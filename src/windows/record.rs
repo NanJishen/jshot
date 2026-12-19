@@ -453,11 +453,7 @@ unsafe fn paint_panel(hwnd: HWND, state: &PanelState) {
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, COLORREF(0x00F0_EEEE));
     let seconds = state.seconds.get();
-    let status = format!(
-        "● 录屏中 {:02}:{:02}",
-        seconds / 60,
-        seconds % 60
-    );
+    let status = format!("● 录屏中 {:02}:{:02}", seconds / 60, seconds % 60);
     let mut text: Vec<u16> = status.encode_utf16().collect();
     let mut label_area = RECT {
         left: ((PANEL_PAD + 6.) * scale).round() as i32,

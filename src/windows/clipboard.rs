@@ -48,6 +48,31 @@ impl Image {
             png: OnceLock::new(),
         })
     }
+    /// Round the four corners with `radius` pixels: pixels outside the curve become transparent
+    /// (anti-aliased along the edge). PNG keeps the alpha; the bitmap flavor blends it onto white.
+    pub fn round_corners(&mut self, radius: i32) {
+        let radius = radius.min(self.width / 2).min(self.height / 2);
+        if radius <= 0 {
+            return;
+        }
+        let (width, height, radius) = (self.width as usize, self.height as usize, radius as usize);
+        for dy in 0..radius {
+            for dx in 0..radius {
+                let alpha = corner_alpha(radius, dx, dy);
+                if alpha == 255 {
+                    continue;
+                }
+                for (x, y) in [
+                    (dx, dy),
+                    (width - 1 - dx, dy),
+                    (dx, height - 1 - dy),
+                    (width - 1 - dx, height - 1 - dy),
+                ] {
+                    self.pixels[(y * width + x) * 4 + 3] = alpha;
+                }
+            }
+        }
+    }
     pub(super) fn png(&self) -> Result<&[u8]> {
         self.png
             .get_or_init(|| encode_uncached(self))
@@ -67,10 +92,34 @@ impl Image {
             ));
         }
         for row in self.pixels.chunks_exact(self.width as usize * 4).rev() {
-            bytes.extend_from_slice(row);
+            for pixel in row.as_chunks::<4>().0 {
+                if pixel[3] == 255 {
+                    bytes.extend_from_slice(pixel);
+                } else {
+                    // The bitmap flavor has no alpha: blend the rounded corners onto white.
+                    let alpha = u32::from(pixel[3]);
+                    let blend =
+                        |c: u8| ((u32::from(c) * alpha + 255 * (255 - alpha) + 127) / 255) as u8;
+                    bytes.extend_from_slice(&[
+                        blend(pixel[0]),
+                        blend(pixel[1]),
+                        blend(pixel[2]),
+                        255,
+                    ]);
+                }
+            }
         }
         bytes
     }
+}
+
+/// Opacity (0..=255) of the pixel `(x, y)` counted from the outer corner of a corner box
+/// `radius` pixels wide: the quarter circle is centered `radius` pixels in from both edges.
+fn corner_alpha(radius: usize, x: usize, y: usize) -> u8 {
+    let r = radius as f32;
+    let (cx, cy) = (x as f32 + 0.5 - r, y as f32 + 0.5 - r);
+    let distance = (cx * cx + cy * cy).sqrt();
+    ((r - distance + 0.5).clamp(0., 1.) * 255.).round() as u8
 }
 
 struct Pending {
