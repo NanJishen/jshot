@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[cfg(any(windows, test))]
+mod dib;
 mod document;
 #[cfg(any(windows, test))]
 mod input;

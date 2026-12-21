@@ -667,16 +667,16 @@ unsafe extern "system" fn frame_proc(
 
 /// An off-screen copy of a window's client area: everything is drawn there and copied to the
 /// window in one step, so the window never shows a half-painted state (flicker).
-struct Buffer {
+pub(super) struct Buffer {
     window: HDC,
-    dc: HDC,
+    pub(super) dc: HDC,
     bitmap: HBITMAP,
     old: HGDIOBJ,
     width: i32,
     height: i32,
 }
 
-unsafe fn buffer(window: HDC, client: &RECT) -> Buffer {
+pub(super) unsafe fn buffer(window: HDC, client: &RECT) -> Buffer {
     let (width, height) = (client.right - client.left, client.bottom - client.top);
     let dc = CreateCompatibleDC(window);
     let bitmap = CreateCompatibleBitmap(window, width.max(1), height.max(1));
@@ -691,7 +691,7 @@ unsafe fn buffer(window: HDC, client: &RECT) -> Buffer {
     }
 }
 
-unsafe fn flush(buffer: Buffer) {
+pub(super) unsafe fn flush(buffer: Buffer) {
     let _ = BitBlt(
         buffer.window,
         0,

@@ -211,6 +211,50 @@ pub(super) unsafe fn publish(owner: HWND, image: Image) -> Result<Publication> {
     }
 }
 
+/// The image on the clipboard as `(width, height, top-down BGRA pixels)`, transparency flattened
+/// onto white. Fails when the clipboard holds no bitmap this understands.
+pub(super) unsafe fn read_image(owner: HWND) -> Result<(i32, i32, Vec<u8>)> {
+    // Another program may hold the clipboard for a moment.
+    let mut opened = false;
+    for _ in 0..10 {
+        if OpenClipboard(owner).is_ok() {
+            opened = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if !opened {
+        return Err(Error::from_win32());
+    }
+    let result = read_open_clipboard();
+    let _ = CloseClipboard();
+    result
+}
+
+unsafe fn read_open_clipboard() -> Result<(i32, i32, Vec<u8>)> {
+    // 17 is CF_DIBV5 (keeps transparency), 8 is CF_DIB; Windows derives either from the other.
+    for format in [17u32, 8] {
+        if IsClipboardFormatAvailable(format).is_err() {
+            continue;
+        }
+        let Ok(handle) = GetClipboardData(format) else {
+            continue;
+        };
+        let memory = HGLOBAL(handle.0);
+        let size = GlobalSize(memory);
+        let pointer = GlobalLock(memory);
+        if pointer.is_null() {
+            continue;
+        }
+        let bytes = std::slice::from_raw_parts(pointer.cast::<u8>(), size).to_vec();
+        let _ = GlobalUnlock(memory);
+        if let Some(image) = crate::dib::decode(&bytes) {
+            return Ok((image.width as i32, image.height as i32, image.pixels));
+        }
+    }
+    Err(Error::new(E_FAIL, "剪贴板里没有可以贴的图片"))
+}
+
 /// Put plain text on the clipboard, replacing whatever is there.
 pub(super) unsafe fn set_text(owner: HWND, text: &str) -> Result<()> {
     let bytes: Vec<u8> = text

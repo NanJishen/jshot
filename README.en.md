@@ -90,7 +90,7 @@ After selecting an area, click the toolbar's **Screen recording** button (right 
 - **停止** (Stop) on the strip saves the video, **放弃** (Discard) throws it away. You can also press the capture shortcut again, or use **停止录屏并保存** in the tray menu.
 - The video is an H.264 MP4 (30 fps, no audio) saved in your Windows **Downloads** folder as `JShot 录屏 <date> <time>.mp4`, and Explorer then selects it.
 - The area must be at least 64 × 64 pixels (width and height are rounded down to even numbers). The ring and the strip are not recorded.
-- Encoding uses the Media Foundation built into Windows (a hardware encoder when there is one), so nothing is bundled.
+- Encoding uses the software H.264 encoder of the Media Foundation built into Windows, on a thread of its own so the interface never slows down; nothing is bundled.
 
 ## Capture and sketch
 

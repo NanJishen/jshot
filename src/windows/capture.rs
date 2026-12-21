@@ -60,6 +60,12 @@ impl Surface {
             self.width as usize * self.height as usize * 4,
         )
     }
+    pub unsafe fn pixels_mut(&mut self) -> &mut [u8] {
+        std::slice::from_raw_parts_mut(
+            self.bits.cast(),
+            self.width as usize * self.height as usize * 4,
+        )
+    }
     pub unsafe fn capture(x: i32, y: i32, width: i32, height: i32) -> Result<Vec<u8>> {
         let surface = Self::new(width, height)?;
         let screen = GetDC(None);

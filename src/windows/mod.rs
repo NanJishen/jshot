@@ -83,6 +83,7 @@ const OCR_DOWNLOAD: usize = 10;
 const OCR_REMOVE: usize = 11;
 const RECORD_STOP: usize = 12;
 const ROUNDED_CORNERS: usize = 13;
+const PASTE_PIN: usize = 14;
 /// Menu items 20..25 choose the screenshot translation language, in `TranslateTarget::ALL` order.
 const TRANSLATE_TARGET: usize = 20;
 /// Posted by the recognition worker thread when it has a result.
@@ -1189,17 +1190,19 @@ impl App {
         let Some(session) = self.recorder.take() else {
             return;
         };
-        let saved = session.finish(keep);
-        if let Some(path) = saved {
-            eprintln!("Saved recording: {}", path.display());
-            // Explorer wants `/select,"path"` verbatim; `arg` would quote the whole thing when
-            // the path has spaces, and Explorer then falls back to the Documents folder.
-            use std::os::windows::process::CommandExt;
-            let _ = std::process::Command::new("explorer.exe")
-                .raw_arg(format!("/select,\"{}\"", path.display()))
-                .spawn();
-        } else if keep {
-            show_error("录屏没有录到任何画面，未保存文件。");
+        match session.finish(keep) {
+            Ok(Some(path)) => {
+                eprintln!("Saved recording: {}", path.display());
+                // Explorer wants `/select,"path"` verbatim; `arg` would quote the whole thing when
+                // the path has spaces, and Explorer then falls back to the Documents folder.
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("explorer.exe")
+                    .raw_arg(format!("/select,\"{}\"", path.display()))
+                    .spawn();
+            }
+            Ok(None) if keep => show_error("录屏没有录到任何画面，未保存文件。"),
+            Ok(None) => {}
+            Err(error) => show_error(&format!("录屏失败，未保存文件。\n\n{error}")),
         }
     }
     /// Enter completes the long screenshot by copying it (or discards if no frame was taken yet).
@@ -1837,6 +1840,61 @@ impl App {
             0
         }
     }
+    /// Pin the image on the clipboard in the middle of the screen the mouse is on, shrunk to fit
+    /// when it is larger than that screen.
+    unsafe fn paste_pin(&mut self) {
+        let (width, height, pixels) = match clipboard::read_image(self.hwnd) {
+            Ok(image) => image,
+            Err(_) => {
+                show_error(
+                    "剪贴板里没有可以贴的图片。\n\n先复制一张图片（比如截图后点复制，或在网页上右键“复制图片”），再试一次。",
+                );
+                return;
+            }
+        };
+        let result = (|| -> Result<()> {
+            let mut source = capture::Surface::new(width, height)?;
+            source.pixels_mut().copy_from_slice(&pixels);
+            let mut cursor = POINT::default();
+            let _ = GetCursorPos(&mut cursor);
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let _ = GetMonitorInfoW(
+                MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST),
+                &mut info,
+            );
+            let work = info.rcWork;
+            let (room_w, room_h) = (
+                ((work.right - work.left) as f32 * 0.9).max(1.),
+                ((work.bottom - work.top) as f32 * 0.9).max(1.),
+            );
+            let factor = (room_w / width as f32).min(room_h / height as f32).min(1.);
+            let (shown_w, shown_h) = (
+                ((width as f32 * factor).round() as i32).max(1),
+                ((height as f32 * factor).round() as i32).max(1),
+            );
+            let surface = if factor < 1. {
+                let scaled = capture::Surface::new(shown_w, shown_h)?;
+                SetStretchBltMode(scaled.dc, HALFTONE);
+                let _ = SetBrushOrgEx(scaled.dc, 0, 0, None);
+                let _ = StretchBlt(
+                    scaled.dc, 0, 0, shown_w, shown_h, source.dc, 0, 0, width, height, SRCCOPY,
+                );
+                let _ = GdiFlush();
+                scaled
+            } else {
+                source
+            };
+            let x = work.left + ((work.right - work.left - shown_w) / 2).max(0);
+            let y = work.top + ((work.bottom - work.top - shown_h) / 2).max(0);
+            pin::create(surface, x, y, self.hwnd)
+        })();
+        if let Err(error) = result {
+            show_error(&format!("无法贴图。\n\n{error}"));
+        }
+    }
     unsafe fn change_rounded_corners(&mut self) {
         let next = RoundedCorners(!self.rounded.0);
         match settings::path().and_then(|path| next.save(&path)) {
@@ -1866,6 +1924,8 @@ impl App {
                 let _ = AppendMenuW(menu, MF_STRING, RECORD_STOP, w!("停止录屏并保存"));
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             }
+            let _ = AppendMenuW(menu, MF_STRING, PASTE_PIN, w!("从剪贴板贴图"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, theme_flags, DARK_THEME, w!("深色主题"));
             let startup_state = startup::enabled();
             let (startup_flags, startup_label) = match &startup_state {
@@ -1982,6 +2042,7 @@ impl App {
                 }
                 SAVE_TO_LOCAL => self.change_save_to_local(),
                 ROUNDED_CORNERS => self.change_rounded_corners(),
+                PASTE_PIN => self.paste_pin(),
                 OCR_SYSTEM => self.change_ocr_engine(OcrEngine::System),
                 OCR_PRECISE => self.change_ocr_engine(OcrEngine::Precise),
                 RECORD_STOP => self.finish_recording(true),
