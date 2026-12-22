@@ -541,7 +541,7 @@ unsafe fn button_at(lparam: LPARAM) -> Option<usize> {
     })
 }
 
-unsafe fn font(height: f32, face: &str) -> HFONT {
+pub(super) unsafe fn font(height: f32, face: &str) -> HFONT {
     let mut logical = LOGFONTW {
         lfHeight: -(height.round() as i32),
         lfWeight: 400,

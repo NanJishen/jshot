@@ -262,3 +262,9 @@ The preview window and the strip paint into an off-screen bitmap and copy it to 
 
 The tray menu's first item, **从剪贴板贴图**, reads the clipboard bitmap (`CF_DIBV5`, else `CF_DIB`; `dib.rs` decodes uncompressed 24- and 32-bit bitmaps, masks and top-down or bottom-up rows, and flattens transparency onto white because pins are opaque) and creates a pin with it in the middle of the work area of the screen the mouse is on, shrunk with a halftone stretch to at most 90% of that area when it is larger.
 
+When the clipboard holds no bitmap, `paste_pin` reads `CF_UNICODETEXT` instead and draws the first 20,000 characters on a near-white card with a thin border (Microsoft YaHei UI at 18 px times the system scale, wrapped to 60% of the work area's width, at most 760 px times the scale and at least 240 px, 16 px padding, height capped at 90% of the work area), which is then pinned like any other image.
+
+### QR code scanning
+
+The toolbar's scan button (cell 10, right of screenshot translation; icon 20, a QR code; no key) reads the selected area of the screenshot itself (`selection_pixels`, without the marks drawn on it) with `qr::scan`, which converts it to gray levels, runs the `rqrr` detector and decoder (the pure-Rust port of quirc, with its image-crate integration switched off), and when that finds nothing tries the inverted picture (light modules on a dark ground) and, for pictures smaller than 400 px, a 2x enlargement with and without inversion. Duplicates are dropped. The decoded text is copied to the clipboard, the overlay closes (it is topmost and would hide the dialog), and a dialog shows the text; a single `http://` or `https://` result is offered to the browser (`ShellExecuteW`) after a Yes/No question, and no other scheme is ever opened. With nothing found the overlay stays and shows a hint. The tests build real QR codes with the `qrcode` crate (a development dependency only).
+

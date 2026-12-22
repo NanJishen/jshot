@@ -255,6 +255,41 @@ unsafe fn read_open_clipboard() -> Result<(i32, i32, Vec<u8>)> {
     Err(Error::new(E_FAIL, "剪贴板里没有可以贴的图片"))
 }
 
+/// The plain text on the clipboard, if there is any.
+pub(super) unsafe fn read_text(owner: HWND) -> Result<String> {
+    let mut opened = false;
+    for _ in 0..10 {
+        if OpenClipboard(owner).is_ok() {
+            opened = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if !opened {
+        return Err(Error::from_win32());
+    }
+    let result = (|| {
+        // 13 is CF_UNICODETEXT.
+        let handle = GetClipboardData(13)?;
+        let memory = HGLOBAL(handle.0);
+        let size = GlobalSize(memory);
+        let pointer = GlobalLock(memory);
+        if pointer.is_null() {
+            return Err(Error::from_win32());
+        }
+        let units = std::slice::from_raw_parts(pointer.cast::<u16>(), size / 2);
+        let end = units
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(units.len());
+        let text = String::from_utf16_lossy(&units[..end]);
+        let _ = GlobalUnlock(memory);
+        Ok(text)
+    })();
+    let _ = CloseClipboard();
+    result
+}
+
 /// Put plain text on the clipboard, replacing whatever is there.
 pub(super) unsafe fn set_text(owner: HWND, text: &str) -> Result<()> {
     let bytes: Vec<u8> = text

@@ -11,6 +11,8 @@ mod ocr;
 #[cfg(any(windows, test))]
 mod ocr_prep;
 #[cfg(any(windows, test))]
+mod qr;
+#[cfg(any(windows, test))]
 mod settings;
 #[cfg(any(windows, test))]
 mod sha256;
@@ -38,8 +40,12 @@ fn main() {
 mod release_tests {
     use std::{fs, path::Path};
 
+    /// A file's text with `\n` line endings: a Windows checkout may turn them into `\r\n`, which
+    /// would break the checks that look across two lines.
     fn read(path: &str) -> String {
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path))
+            .unwrap()
+            .replace("\r\n", "\n")
     }
 
     /// A release is tagged `vX.Y.Z`; the executable's resources and the changelog must say the

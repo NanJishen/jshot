@@ -13,6 +13,8 @@ stroke-natural = []
 # ONNX Runtime is loaded from a DLL that is downloaded on demand, so nothing is bundled.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
 toml = { version = "1.1.8", default-features = false, features = ["std", "parse", "display", "serde"] }
+# QR code reading; without its image-crate integration, the pixels are handed over directly.
+rqrr = { version = "0.11", default-features = false }
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
   "Foundation_Numerics",
@@ -36,3 +38,6 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
+
+[dev-dependencies]
+qrcode = { version = "0.15", default-features = false }

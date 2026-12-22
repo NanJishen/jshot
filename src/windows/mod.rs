@@ -22,6 +22,7 @@ use crate::{
     document::{hit_edge, resize, Document, Point, Rect, Tool},
     input::{Action, Bindings},
     livetext::{Caret, Layer, TextLine},
+    qr,
     settings::{self, OcrEngine, RoundedCorners, SaveToLocal, Theme, TranslateTarget},
 };
 use ::windows::{
@@ -149,7 +150,7 @@ impl Drop for TrayIcon {
 }
 
 struct InputHints {
-    toolbar: [String; 14],
+    toolbar: [String; 15],
     workflow: String,
     locked_workflow: String,
     // Shown while annotating a pinned image, whose frame is fixed.
@@ -178,6 +179,7 @@ impl InputHints {
                     bindings.label(Action::Ocr)
                 ),
                 "截图翻译 · F · 识别选区文字并翻译，直接盖回原位".to_string(),
+                "扫描二维码 · 识别选区里的二维码，复制内容，是链接时可以打开".to_string(),
                 "录屏 · 录制选区内的画面，保存为 MP4 到下载文件夹".to_string(),
                 format!("复制图片并关闭 · {} 或 Enter", bindings.label(Action::Copy)),
                 format!("保存图片到下载文件夹并关闭 · {}", bindings.label(Action::Save)),
@@ -1411,10 +1413,11 @@ impl App {
                         7 => self.start_long_shot(),
                         8 => self.recognize_text(),
                         9 => self.translate_action(),
-                        10 => self.start_recording(),
-                        11 => self.copy(),
-                        12 => self.save_download(),
-                        13 => self.close_overlay(),
+                        10 => self.scan_qr(),
+                        11 => self.start_recording(),
+                        12 => self.copy(),
+                        13 => self.save_download(),
+                        14 => self.close_overlay(),
                         _ => {}
                     }
                     self.repaint();
@@ -1730,9 +1733,9 @@ impl App {
                         .toolbar
                         .get(item)
                         .map(|label| {
-                            if self.locked && item == 11 {
+                            if self.locked && item == 12 {
                                 "复制图片并关闭"
-                            } else if self.locked && item == 13 {
+                            } else if self.locked && item == 14 {
                                 "取消截图"
                             } else {
                                 label.as_str()
@@ -1840,21 +1843,127 @@ impl App {
             0
         }
     }
-    /// Pin the image on the clipboard in the middle of the screen the mouse is on, shrunk to fit
-    /// when it is larger than that screen.
-    unsafe fn paste_pin(&mut self) {
-        let (width, height, pixels) = match clipboard::read_image(self.hwnd) {
-            Ok(image) => image,
-            Err(_) => {
-                show_error(
-                    "剪贴板里没有可以贴的图片。\n\n先复制一张图片（比如截图后点复制，或在网页上右键“复制图片”），再试一次。",
-                );
-                return;
-            }
+    /// Scan the selected area for QR codes: the content is copied to the clipboard, and a link
+    /// can be opened after confirming.
+    unsafe fn scan_qr(&mut self) {
+        self.flush_click();
+        let Some(selection) = self.doc.selection else {
+            return;
         };
-        let result = (|| -> Result<()> {
-            let mut source = capture::Surface::new(width, height)?;
-            source.pixels_mut().copy_from_slice(&pixels);
+        let (width, height) = (selection.width() as usize, selection.height() as usize);
+        if width < 21 || height < 21 {
+            self.hint = "选区太小，无法扫描二维码".to_string();
+            self.repaint();
+            return;
+        }
+        let found = qr::scan(&self.selection_pixels(selection), width, height);
+        let Some(first) = found.first().map(|text| text.trim().to_string()) else {
+            self.hint = "没有识别到二维码".to_string();
+            self.repaint();
+            return;
+        };
+        let text = found.join("\n");
+        let copied = clipboard::set_text(self.hwnd, &text).is_ok();
+        let shown = if text.chars().count() > 600 {
+            text.chars().take(600).collect::<String>() + "…"
+        } else {
+            text
+        };
+        // The overlay is topmost: close it so the dialog is visible.
+        self.close_overlay();
+        let title = w!("极限截图 · 二维码");
+        let note = if copied { "（已复制）" } else { "" };
+        let is_link =
+            found.len() == 1 && (first.starts_with("http://") || first.starts_with("https://"));
+        if is_link {
+            let message = HSTRING::from(format!(
+                "二维码内容{note}：\n\n{shown}\n\n要用浏览器打开这个链接吗？"
+            ));
+            if MessageBoxW(
+                None,
+                &message,
+                title,
+                MB_YESNO | MB_ICONQUESTION | MB_TOPMOST,
+            ) == IDYES
+            {
+                ShellExecuteW(
+                    None,
+                    w!("open"),
+                    &HSTRING::from(first.as_str()),
+                    None,
+                    None,
+                    SW_SHOWNORMAL,
+                );
+            }
+        } else {
+            let message = HSTRING::from(format!("二维码内容{note}：\n\n{shown}"));
+            MessageBoxW(
+                None,
+                &message,
+                title,
+                MB_OK | MB_ICONINFORMATION | MB_TOPMOST,
+            );
+        }
+    }
+    /// The text drawn on a light card, wrapped to a reasonable width, as a picture to pin.
+    unsafe fn text_picture(&self, text: &str, work: RECT) -> Result<capture::Surface> {
+        let scale = self.scale;
+        let pad = (16. * scale).round() as i32;
+        let max_width = (((work.right - work.left) as f32 * 0.6).min(760. * scale) as i32)
+            .max((240. * scale) as i32);
+        let max_height = (((work.bottom - work.top) as f32 * 0.9) as i32).max(4 * pad);
+        let mut wide: Vec<u16> = text
+            .trim_end()
+            .chars()
+            .take(20_000)
+            .collect::<String>()
+            .encode_utf16()
+            .collect();
+        let flags = DT_WORDBREAK | DT_NOPREFIX | DT_EXPANDTABS;
+        let font = record::font(18. * scale, "Microsoft YaHei UI");
+        let measure = CreateCompatibleDC(None);
+        let old = SelectObject(measure, font);
+        let mut area = RECT {
+            right: max_width - 2 * pad,
+            ..Default::default()
+        };
+        DrawTextW(measure, &mut wide, &mut area, flags | DT_CALCRECT);
+        SelectObject(measure, old);
+        let _ = DeleteDC(measure);
+        let text_width = area.right.max(1);
+        let text_height = area.bottom.min(max_height - 2 * pad).max(1);
+        let (width, height) = (text_width + 2 * pad, text_height + 2 * pad);
+        let surface = capture::Surface::new(width, height)?;
+        let background = CreateSolidBrush(COLORREF(0x00FA_FAFA));
+        let border = CreateSolidBrush(COLORREF(0x00C8_C8C8));
+        let whole = RECT {
+            right: width,
+            bottom: height,
+            ..Default::default()
+        };
+        FillRect(surface.dc, &whole, background);
+        FrameRect(surface.dc, &whole, border);
+        let old = SelectObject(surface.dc, font);
+        SetBkMode(surface.dc, TRANSPARENT);
+        SetTextColor(surface.dc, COLORREF(0x001F_1F1F));
+        let mut target = RECT {
+            left: pad,
+            top: pad,
+            right: pad + text_width,
+            bottom: pad + text_height,
+        };
+        DrawTextW(surface.dc, &mut wide, &mut target, flags);
+        SelectObject(surface.dc, old);
+        let _ = DeleteObject(font);
+        let _ = DeleteObject(background);
+        let _ = DeleteObject(border);
+        let _ = GdiFlush();
+        Ok(surface)
+    }
+    /// Pin the clipboard's image (or, failing that, its text drawn as a picture) in the middle of
+    /// the screen the mouse is on, shrunk to fit when it is larger than that screen.
+    unsafe fn paste_pin(&mut self) {
+        let result = (|| -> Result<bool> {
             let mut cursor = POINT::default();
             let _ = GetCursorPos(&mut cursor);
             let mut info = MONITORINFO {
@@ -1866,6 +1975,17 @@ impl App {
                 &mut info,
             );
             let work = info.rcWork;
+            let source = if let Ok((width, height, pixels)) = clipboard::read_image(self.hwnd) {
+                let mut surface = capture::Surface::new(width, height)?;
+                surface.pixels_mut().copy_from_slice(&pixels);
+                surface
+            } else {
+                match clipboard::read_text(self.hwnd) {
+                    Ok(text) if !text.trim().is_empty() => self.text_picture(&text, work)?,
+                    _ => return Ok(false),
+                }
+            };
+            let (width, height) = (source.width, source.height);
             let (room_w, room_h) = (
                 ((work.right - work.left) as f32 * 0.9).max(1.),
                 ((work.bottom - work.top) as f32 * 0.9).max(1.),
@@ -1889,10 +2009,15 @@ impl App {
             };
             let x = work.left + ((work.right - work.left - shown_w) / 2).max(0);
             let y = work.top + ((work.bottom - work.top - shown_h) / 2).max(0);
-            pin::create(surface, x, y, self.hwnd)
+            pin::create(surface, x, y, self.hwnd)?;
+            Ok(true)
         })();
-        if let Err(error) = result {
-            show_error(&format!("无法贴图。\n\n{error}"));
+        match result {
+            Ok(true) => {}
+            Ok(false) => show_error(
+                "剪贴板里没有可以贴的图片或文字。\n\n先复制一张图片（比如截图后点复制，或在网页上右键“复制图片”）或一段文字，再试一次。",
+            ),
+            Err(error) => show_error(&format!("无法贴图。\n\n{error}")),
         }
     }
     unsafe fn change_rounded_corners(&mut self) {

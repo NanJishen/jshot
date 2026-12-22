@@ -243,8 +243,8 @@ struct FittedBlock {
     foreground: D2D1_COLOR_F,
 }
 /// Buttons on the toolbar: six tools, pin, long screenshot, text recognition, screenshot
-/// translation, screen recording, copy, save and cancel.
-pub const TOOLBAR_BUTTONS: usize = 14;
+/// translation, QR code scanning, screen recording, copy, save and cancel.
+pub const TOOLBAR_BUTTONS: usize = 15;
 /// Padding on each side of the live selection size at the toolbar's right end.
 pub const READOUT_PADDING: f32 = 13.;
 /// The live selection size shown at the toolbar's right end, e.g. `1280 × 720 px`.
@@ -270,14 +270,16 @@ fn action_glyph(action: usize) -> usize {
         other => other,
     }
 }
-/// Toolbar cells follow the action order up to text recognition, then translation and recording
-/// (which have no action of their own), copy and save, and a final Cancel cell (icon 5).
+/// Toolbar cells follow the action order up to text recognition, then translation, QR code
+/// scanning and recording (which have no action of their own), copy and save, and a final Cancel
+/// cell (icon 5).
 fn toolbar_glyph(index: usize) -> usize {
     match index {
         9 => 18,                            // screenshot translation
-        10 => 19,                           // screen recording
-        11 | 12 => action_glyph(index - 2), // copy, save
-        13 => 5,                            // cancel
+        10 => 20,                           // QR code scanning
+        11 => 19,                           // screen recording
+        12 | 13 => action_glyph(index - 3), // copy, save
+        14 => 5,                            // cancel
         other => action_glyph(other),
     }
 }
@@ -1177,6 +1179,20 @@ impl Renderer {
                 sink.Close()?;
                 target.DrawGeometry(&path, brush, 1.8 * self.scale, Some(&self.rounded_stroke));
                 line(12., 14., 12., 17.);
+            }
+            20 => {
+                // QR code scanning: three finder squares and a few modules.
+                box_at(3., 3., 10., 10.);
+                box_at(14., 3., 21., 10.);
+                box_at(3., 14., 10., 21.);
+                box_at(5.5, 5.5, 7.5, 7.5);
+                box_at(16.5, 5.5, 18.5, 7.5);
+                box_at(5.5, 16.5, 7.5, 18.5);
+                line(14., 14.5, 17., 14.5);
+                line(19., 14.5, 21., 14.5);
+                line(14., 18., 16., 18.);
+                line(18., 17.5, 21., 17.5);
+                line(14., 21., 21., 21.);
             }
             19 => {
                 // Screen recording: a video camera.
